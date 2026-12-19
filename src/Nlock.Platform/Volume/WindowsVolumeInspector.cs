@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text;
 using Nlock.Platform.Paths;
 
 namespace Nlock.Platform.Volume;
@@ -9,13 +10,17 @@ public sealed class WindowsVolumeInspector : IVolumeInspector
     public VolumeInfo Inspect(string path)
     {
         var full = Path.GetFullPath(LongPath.WithoutPrefix(path));
-        var root = Path.GetPathRoot(full) ?? full;
+        var root = OperatingSystem.IsWindows()
+            ? ReadVolumeRoot(full)
+            : Path.GetPathRoot(full) ?? full;
         var format = "unknown";
         var supportsAcls = false;
+        var driveType = DriveType.Unknown;
 
         try
         {
             var drive = new DriveInfo(root);
+            driveType = drive.DriveType;
             format = drive.DriveFormat;
             supportsAcls = format.Equals("NTFS", StringComparison.OrdinalIgnoreCase)
                 || format.Equals("ReFS", StringComparison.OrdinalIgnoreCase);
@@ -31,7 +36,23 @@ public sealed class WindowsVolumeInspector : IVolumeInspector
             serial = ReadSerial(root);
         }
 
-        return new VolumeInfo(root, format, supportsAcls, serial);
+        return new VolumeInfo(root, format, supportsAcls, serial, driveType);
+    }
+
+    /// <summary>
+    /// Resolves the volume mount point, so a folder on a volume mounted under
+    /// another drive reports its own file system.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static string ReadVolumeRoot(string full)
+    {
+        var buffer = new StringBuilder(1024);
+        if (GetVolumePathName(full, buffer, buffer.Capacity))
+        {
+            return buffer.ToString();
+        }
+
+        return Path.GetPathRoot(full) ?? full;
     }
 
     [SupportedOSPlatform("windows")]
@@ -47,13 +68,17 @@ public sealed class WindowsVolumeInspector : IVolumeInspector
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [SupportedOSPlatform("windows")]
+    private static extern bool GetVolumePathName(string lpszFileName, StringBuilder lpszVolumePathName, int cchBufferLength);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [SupportedOSPlatform("windows")]
     private static extern bool GetVolumeInformation(
         string lpRootPathName,
-        System.Text.StringBuilder? lpVolumeNameBuffer,
+        StringBuilder? lpVolumeNameBuffer,
         int nVolumeNameSize,
         out uint lpVolumeSerialNumber,
         out uint lpMaximumComponentLength,
         out uint lpFileSystemFlags,
-        System.Text.StringBuilder? lpFileSystemNameBuffer,
+        StringBuilder? lpFileSystemNameBuffer,
         int nFileSystemNameSize);
 }

@@ -78,6 +78,11 @@ public sealed class NlockEngine : IDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(masterPassword);
         ArgumentException.ThrowIfNullOrWhiteSpace(recoveryKeyFilePath);
+        if (_gate.Load().PasswordWrap is not null)
+        {
+            throw new InvalidOperationException(
+                "Nlock is already set up. Change the password with the current password or the recovery code.");
+        }
 
         var folder = Path.GetFullPath(recoveryFolder ?? _paths.RecoveryFolder);
         Directory.CreateDirectory(folder);
@@ -162,6 +167,7 @@ public sealed class NlockEngine : IDisposable
     {
         _gate.EnsureOpen();
         _policy.EnsureCanQuickLock(folderPath);
+        EnsureNotAlreadyLocked(folderPath);
         return _quickLock.Lock(folderPath, action);
     }
 
@@ -190,6 +196,22 @@ public sealed class NlockEngine : IDisposable
         finally
         {
             SecretBuffer.Zero(key);
+        }
+    }
+
+    public void ChangePassword(string currentPassword, string newPassword)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(newPassword);
+        var appSecret = _auth.UnwrapWithPassword(currentPassword);
+        try
+        {
+            var config = _gate.Load();
+            config.PasswordWrap = PasswordWrap.Wrap(newPassword, appSecret, _kdf);
+            _gate.Save(config);
+        }
+        finally
+        {
+            SecretBuffer.Zero(appSecret);
         }
     }
 
@@ -256,6 +278,40 @@ public sealed class NlockEngine : IDisposable
         var snapshot = FindSnapshot(folderPath)
             ?? throw new InvalidOperationException("No lock snapshot for " + folderPath);
         _quickLock.Unlock(snapshot);
+    }
+
+    private void EnsureNotAlreadyLocked(string folderPath)
+    {
+        var full = Path.GetFullPath(folderPath);
+        var identity = TryReadIdentity(full);
+        var open = ListItems().FirstOrDefault(s =>
+            s.State is not (ItemState.Unlocked or ItemState.Orphaned)
+            && (string.Equals(Path.GetFullPath(s.Path), full, StringComparison.OrdinalIgnoreCase)
+                || (identity is not null && s.FileId != 0
+                    && s.FileId == identity.FileId && s.VolumeSerial == identity.VolumeSerial)));
+        if (open is not null)
+        {
+            throw new InvalidOperationException(
+                $"This folder already has a lock record ({open.State}). Unlock or repair it first.");
+        }
+
+        if (_platform.Access.LooksLocked(full))
+        {
+            throw new InvalidOperationException(
+                "This folder already looks locked. Unlock it, or restore its permissions, before locking it again.");
+        }
+    }
+
+    private Platform.Identity.FileIdentity? TryReadIdentity(string full)
+    {
+        try
+        {
+            return _platform.Identity.Read(full);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private RecoverySnapshot? FindSnapshot(string folderPath)
