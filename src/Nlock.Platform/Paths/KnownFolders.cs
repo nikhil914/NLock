@@ -13,7 +13,11 @@ public static class KnownFolders
 
     public static string DefaultDataDirectory => Path.Combine(LocalAppData, "Nlock");
 
-    public static string DefaultRecoveryDirectory => Path.Combine(Documents, "Nlock Recovery");
+    /// <summary>
+    /// In the profile root rather than Documents, which OneDrive often backs up: the
+    /// snapshots name every locked folder and must be readable offline.
+    /// </summary>
+    public static string DefaultRecoveryDirectory => Path.Combine(UserProfile, "Nlock Recovery");
 
     public static string DefaultVaultDirectory => Path.Combine(Documents, "Nlock Vaults");
 
@@ -46,5 +50,21 @@ public static class KnownFolders
 
             return roots;
         }
+    }
+
+    public static bool IsInCloudSync(string path)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        foreach (var root in CloudSyncRoots)
+        {
+            var r = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            if (string.Equals(full, r, StringComparison.OrdinalIgnoreCase)
+                || full.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

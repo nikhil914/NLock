@@ -62,7 +62,7 @@ public static class CrockfordBase32
         var sb = new StringBuilder(text.Length);
         foreach (var raw in text.Trim().ToUpperInvariant())
         {
-            if (raw is '-' or ' ')
+            if (raw is '-' or '_' || char.IsWhiteSpace(raw))
             {
                 continue;
             }

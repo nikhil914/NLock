@@ -13,6 +13,7 @@ using Nlock.Journal.Schema;
 using Nlock.Journal.Snapshots;
 using Nlock.Platform;
 using Nlock.Platform.Io;
+using Nlock.Platform.Paths;
 using Nlock.QuickLock.Locking;
 using Nlock.QuickLock.Restore;
 using Nlock.Vault;
@@ -32,7 +33,6 @@ public sealed class NlockEngine : IDisposable
     private CrashSelfHeal _selfHeal = null!;
     private readonly VaultEngine _vault;
     private readonly KdfParameters _kdf;
-    private byte[]? _pendingRecoveryKey;
 
     public NlockEngine(
         NlockPaths paths,
@@ -49,7 +49,7 @@ public sealed class NlockEngine : IDisposable
 
         var secretProtector = protector ?? PortableSecretProtector.CreateDefault(paths.DataDirectory);
         _gate = new RecoveryGate(paths.ConfigPath);
-        _auth = new AuthService(_gate);
+        _auth = new AuthService(_gate, _kdf);
         _vault = new VaultEngine();
         _journal = new OperationalJournal(paths.DataDirectory, secretProtector);
         BindRecoveryFolder(paths.RecoveryFolder);
@@ -89,7 +89,12 @@ public sealed class NlockEngine : IDisposable
         }
     }
 
-    public FirstRunResult BeginFirstRun(string masterPassword, string recoveryKeyFilePath, string? recoveryFolder = null)
+    /// <param name="keyFilePassword">When set, the recovery key file is encrypted with it.</param>
+    public FirstRunResult BeginFirstRun(
+        string masterPassword,
+        string recoveryKeyFilePath,
+        string? recoveryFolder = null,
+        string? keyFilePassword = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(masterPassword);
         ArgumentException.ThrowIfNullOrWhiteSpace(recoveryKeyFilePath);
@@ -119,29 +124,55 @@ public sealed class NlockEngine : IDisposable
             BindRecoveryFolder(folder);
 
             var keyPath = Path.GetFullPath(recoveryKeyFilePath);
-            DurableFile.WriteAllText(keyPath, RecoveryKeyFile.WriteUnprotected(recoveryKey));
+            DurableFile.WriteAllText(keyPath, string.IsNullOrEmpty(keyFilePassword)
+                ? RecoveryKeyFile.WriteUnprotected(recoveryKey)
+                : RecoveryKeyFile.WritePasswordProtected(recoveryKey, keyFilePassword, _kdf));
             WriteRecoveryReadme(folder);
 
-            _pendingRecoveryKey = recoveryKey.ToArray();
             return new FirstRunResult
             {
                 RecoveryKey = recoveryKey.ToArray(),
                 RecoveryCode = RecoveryCode.Format(recoveryKey),
                 RecoveryKeyFilePath = keyPath,
-                RecoveryFolder = folder
+                RecoveryFolder = folder,
+                Warnings = SetupWarnings(keyPath, folder, string.IsNullOrEmpty(keyFilePassword))
             };
         }
         finally
         {
             SecretBuffer.Zero(appSecret);
+            SecretBuffer.Zero(recoveryKey);
         }
+    }
+
+    private IReadOnlyList<string> SetupWarnings(string keyPath, string recoveryFolder, bool keyFileUnprotected)
+    {
+        var warnings = new List<string>();
+        var keyRoot = Path.GetPathRoot(keyPath);
+        var dataRoot = Path.GetPathRoot(_paths.DataDirectory);
+        if (string.Equals(keyRoot, dataRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            warnings.Add("The recovery key file is on the same drive as Nlock. Copy it to a USB drive or another safe place.");
+        }
+
+        if (keyFileUnprotected)
+        {
+            warnings.Add("The recovery key file is not password-protected. Anyone who finds it can unlock your folders.");
+        }
+
+        if (KnownFolders.IsInCloudSync(recoveryFolder))
+        {
+            warnings.Add("The recovery folder is in a cloud-sync folder. It lists every locked folder; choose a local folder instead.");
+        }
+
+        return warnings;
     }
 
     public void ConfirmRecoveryFile(string recoveryKeyFilePath, string? filePassword = null)
     {
         var config = _gate.Load();
         var contents = DurableFile.ReadAllText(recoveryKeyFilePath);
-        var key = RecoveryKeyFile.Read(contents, filePassword);
+        var key = RecoveryKeyFile.Read(contents, filePassword, _kdf);
         try
         {
             if (!RecoveryGate.HashMatches(key, config.RecoveryKeyHashHex))
@@ -202,7 +233,7 @@ public sealed class NlockEngine : IDisposable
 
     public void UnlockWithRecoveryKeyFile(string folderPath, string recoveryKeyFilePath, string? filePassword = null)
     {
-        var key = RecoveryKeyFile.Read(DurableFile.ReadAllText(recoveryKeyFilePath), filePassword);
+        var key = RecoveryKeyFile.Read(DurableFile.ReadAllText(recoveryKeyFilePath), filePassword, _kdf);
         try
         {
             var secret = _auth.AuthenticateRecoveryKey(key);
@@ -336,8 +367,6 @@ public sealed class NlockEngine : IDisposable
 
     public void Dispose()
     {
-        SecretBuffer.Zero(_pendingRecoveryKey);
-        _pendingRecoveryKey = null;
     }
 
     private void BindRecoveryFolder(string recoveryFolder)

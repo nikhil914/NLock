@@ -37,7 +37,7 @@ public class RecoveryCodeTests
     {
         var key = RecoveryKeyFile.Generate();
         var text = RecoveryKeyFile.WritePasswordProtected(key, "file-pass", KdfParameters.Testing);
-        Assert.Equal(key, RecoveryKeyFile.Read(text, "file-pass"));
-        Assert.Throws<UnauthorizedAccessException>(() => RecoveryKeyFile.Read(text, "nope"));
+        Assert.Equal(key, RecoveryKeyFile.Read(text, "file-pass", KdfParameters.Testing));
+        Assert.Throws<UnauthorizedAccessException>(() => RecoveryKeyFile.Read(text, "nope", KdfParameters.Testing));
     }
 }

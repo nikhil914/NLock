@@ -8,12 +8,19 @@ namespace Nlock.Core.Auth;
 public sealed class AuthService
 {
     private readonly RecoveryGate _gate;
-    private int _failures;
+    private readonly KdfParameters _minimumKdf;
 
-    public AuthService(RecoveryGate gate)
+    public AuthService(RecoveryGate gate, KdfParameters? minimumKdf = null, AuthThrottle? throttle = null)
     {
         _gate = gate;
+        _minimumKdf = minimumKdf ?? KdfParameters.Production;
+        Throttle = throttle ?? new AuthThrottle(
+            Path.Combine(Path.GetDirectoryName(gate.ConfigPath)!, "auth-state.json"));
     }
+
+    public AuthThrottle Throttle { get; }
+
+    public KdfParameters MinimumKdf => _minimumKdf;
 
     public void AuthenticatePassword(string password)
     {
@@ -23,7 +30,7 @@ public sealed class AuthService
 
     public byte[] UnwrapWithPassword(string password)
     {
-        DelayIfNeeded();
+        Throttle.EnsureAllowed();
         var config = _gate.Load();
         if (config.PasswordWrap is null)
         {
@@ -32,24 +39,24 @@ public sealed class AuthService
 
         try
         {
-            var secret = PasswordWrap.Unwrap(password, config.PasswordWrap);
-            _failures = 0;
+            var secret = PasswordWrap.Unwrap(password, config.PasswordWrap, _minimumKdf);
+            Throttle.RecordSuccess();
             return secret;
         }
         catch (UnauthorizedAccessException)
         {
-            _failures++;
+            Throttle.RecordFailure();
             throw;
         }
     }
 
     public byte[] AuthenticateRecoveryKey(byte[] recoveryKey)
     {
-        DelayIfNeeded();
+        Throttle.EnsureAllowed();
         var config = _gate.Load();
         if (!RecoveryGate.HashMatches(recoveryKey, config.RecoveryKeyHashHex))
         {
-            _failures++;
+            Throttle.RecordFailure();
             throw new UnauthorizedAccessException("Recovery key is incorrect.");
         }
 
@@ -61,21 +68,22 @@ public sealed class AuthService
         try
         {
             var secret = RecoveryWrap.Unwrap(recoveryKey, config.PasswordResetWrapByRecovery);
-            _failures = 0;
+            Throttle.RecordSuccess();
             return secret;
         }
         catch (UnauthorizedAccessException)
         {
-            _failures++;
+            Throttle.RecordFailure();
             throw;
         }
     }
 
     public byte[] AuthenticateRecoveryCode(string code)
     {
+        Throttle.EnsureAllowed();
         if (!RecoveryCode.TryParse(code, out var key))
         {
-            _failures++;
+            Throttle.RecordFailure();
             throw new FormatException("Recovery code checksum failed.");
         }
 
@@ -87,16 +95,5 @@ public sealed class AuthService
         {
             SecretBuffer.Zero(key);
         }
-    }
-
-    private void DelayIfNeeded()
-    {
-        if (_failures <= 0)
-        {
-            return;
-        }
-
-        var delayMs = Math.Min(2000, 100 * (1 << Math.Min(_failures, 4)));
-        Thread.Sleep(delayMs);
     }
 }

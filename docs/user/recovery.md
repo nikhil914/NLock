@@ -1,6 +1,8 @@
 # Quick Lock recovery
 
-Quick Lock restore does not need the master password.
+Quick Lock restore does not need the master password. That is deliberate, so a forgotten password never locks you out, and it is also why Quick Lock only keeps out casual access (see the README).
+
+The recovery folder defaults to `%USERPROFILE%\Nlock Recovery`.
 
 1. List lock records: `Nlock.Recovery list --recovery-folder "<recovery folder>"`. Damaged snapshot files show as `DAMAGED`.
 2. Restore one folder: `Nlock.Recovery restore --item <id>` or `--path "<folder>"`.

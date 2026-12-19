@@ -16,6 +16,21 @@ public sealed record KdfParameters(
     /// <summary>Reduced cost for unit tests only. Never used as a stored production default.</summary>
     public static KdfParameters Testing { get; } = new(Argon2id, MemoryKiB: 8192, Iterations: 1, Parallelism: 1, SaltBytes: 16, OutputBytes: 32);
 
+    /// <summary>Upper bounds, so a tampered config or key file can't exhaust memory or time.</summary>
+    public const int MaxMemoryKiB = 1024 * 1024;
+    public const int MaxIterations = 20;
+    public const int MaxParallelism = 64;
+
+    public void RejectIfOutOfRange(KdfParameters minimum)
+    {
+        RejectIfDowngrade(minimum);
+        if (MemoryKiB > MaxMemoryKiB || Iterations > MaxIterations || Parallelism > MaxParallelism
+            || OutputBytes != 32 || SaltBytes > 64)
+        {
+            throw new InvalidOperationException("KDF parameters are out of range.");
+        }
+    }
+
     public void RejectIfDowngrade(KdfParameters storedMinimum)
     {
         if (!string.Equals(Algorithm, Argon2id, StringComparison.OrdinalIgnoreCase))
