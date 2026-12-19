@@ -3,6 +3,7 @@ using Nlock.Journal.Operational;
 using Nlock.Journal.Schema;
 using Nlock.Journal.Snapshots;
 using Nlock.Platform;
+using Nlock.Platform.Io;
 using Nlock.Platform.Paths;
 using Nlock.QuickLock.Restore;
 
@@ -86,6 +87,7 @@ public static class Program
     {
         var store = new SnapshotStore(recoveryFolder);
         var restore = new PasswordFreeRestore(PlatformServices.CreateDefault(), store);
+        using var busy = OperationLock.AcquireIfWritable(store.RecoveryFolder);
 
         if (!string.IsNullOrWhiteSpace(itemId))
         {
@@ -159,9 +161,7 @@ public static class Program
 
         try
         {
-            var journalFile = Path.Combine(dataFolder, "journal", "operational.bin");
-            var keyFile = Path.Combine(dataFolder, "keys", "quicklock-restore.key");
-            if (!File.Exists(journalFile) || !File.Exists(keyFile))
+            if (!OperationalJournal.ExistsIn(dataFolder))
             {
                 return;
             }

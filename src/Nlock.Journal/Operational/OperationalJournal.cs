@@ -4,13 +4,16 @@ using Nlock.Crypto.Aes;
 using Nlock.Crypto.Dpapi;
 using Nlock.Journal.Integrity;
 using Nlock.Journal.Schema;
+using Nlock.Journal.Snapshots;
 using Nlock.Platform.Io;
 
 namespace Nlock.Journal.Operational;
 
 /// <summary>
 /// Operational journal under the Nlock data directory, encrypted with the
-/// DPAPI-wrapped Quick Lock restore key. Writes are serialized.
+/// DPAPI-wrapped Quick Lock restore key. One sealed file per item, so a change
+/// rewrites only that item. Writes within a process are serialized; callers take
+/// <see cref="OperationLock"/> for cross-process changes.
 /// </summary>
 public sealed class OperationalJournal
 {
@@ -21,8 +24,11 @@ public sealed class OperationalJournal
         Converters = { new JsonStringEnumConverter() }
     };
 
+    private static readonly byte[] AssociatedData = "nlock-journal-v1"u8.ToArray();
+
     private readonly object _gate = new();
-    private readonly string _journalPath;
+    private readonly string _itemsDirectory;
+    private readonly string _legacyJournalPath;
     private readonly string _restoreKeyPath;
     private readonly ISecretProtector _protector;
     private byte[]? _restoreKey;
@@ -31,15 +37,31 @@ public sealed class OperationalJournal
     {
         DataDirectory = Path.GetFullPath(dataDirectory);
         _protector = protector;
-        Directory.CreateDirectory(Path.Combine(DataDirectory, "journal"));
+        _itemsDirectory = Path.Combine(DataDirectory, "journal", "items");
+        Directory.CreateDirectory(_itemsDirectory);
         Directory.CreateDirectory(Path.Combine(DataDirectory, "keys"));
-        _journalPath = Path.Combine(DataDirectory, "journal", "operational.bin");
+        _legacyJournalPath = Path.Combine(DataDirectory, "journal", "operational.bin");
         _restoreKeyPath = Path.Combine(DataDirectory, "keys", "quicklock-restore.key");
     }
 
     public string DataDirectory { get; }
 
-    public bool Exists => File.Exists(_journalPath);
+    public bool Exists => ExistsIn(DataDirectory);
+
+    /// <summary>True when the data folder holds a journal and its key.</summary>
+    public static bool ExistsIn(string dataDirectory)
+    {
+        var journal = Path.Combine(dataDirectory, "journal");
+        var key = Path.Combine(dataDirectory, "keys", "quicklock-restore.key");
+        if (!File.Exists(key))
+        {
+            return false;
+        }
+
+        var items = Path.Combine(journal, "items");
+        return File.Exists(Path.Combine(journal, "operational.bin"))
+            || (Directory.Exists(items) && Directory.EnumerateFiles(items, "*.bin").Any());
+    }
 
     public byte[] GetOrCreateRestoreKey()
     {
@@ -53,15 +75,35 @@ public sealed class OperationalJournal
     {
         lock (_gate)
         {
-            if (!File.Exists(_journalPath))
+            MigrateLegacyUnlocked();
+            var key = LoadRestoreKeyUnlocked();
+            var valid = new List<RecoverySnapshot>();
+            var rejected = 0;
+            foreach (var file in Directory.EnumerateFiles(_itemsDirectory, "*.bin")
+                .Where(f => !f.EndsWith(ChildrenSuffix, StringComparison.OrdinalIgnoreCase)))
             {
-                return new JournalDocument();
+                try
+                {
+                    var json = AesGcmBox.Open(key, DurableFile.ReadAllBytes(file), AssociatedData);
+                    var item = JsonSerializer.Deserialize<RecoverySnapshot>(json, JsonOptions)
+                        ?? throw new InvalidDataException("Empty journal entry.");
+                    var childrenFile = file[..^".bin".Length] + ChildrenSuffix;
+                    if (item.Children.Count == 0 && File.Exists(childrenFile))
+                    {
+                        var childJson = AesGcmBox.Open(key, DurableFile.ReadAllBytes(childrenFile), AssociatedData);
+                        item = item.WithChildren(JsonSerializer.Deserialize<List<ChildSnapshot>>(childJson, JsonOptions) ?? []);
+                    }
+
+                    SnapshotIntegrity.Verify(item);
+                    valid.Add(item);
+                }
+                catch (Exception ex) when (ex is InvalidDataException or JsonException or System.Security.Cryptography.CryptographicException or IOException)
+                {
+                    rejected++;
+                }
             }
 
-            var key = LoadRestoreKeyUnlocked();
-            var sealedBytes = DurableFile.ReadAllBytes(_journalPath);
-            var json = AesGcmBox.Open(key, sealedBytes, "nlock-journal-v1"u8);
-            return VerifiedDocument(json);
+            return new JournalDocument { Items = valid, RejectedCount = rejected };
         }
     }
 
@@ -72,9 +114,8 @@ public sealed class OperationalJournal
             foreach (var item in document.Items)
             {
                 SnapshotIntegrity.Seal(item);
+                WriteItemUnlocked(item);
             }
-
-            SaveUnlocked(document);
         }
     }
 
@@ -82,63 +123,65 @@ public sealed class OperationalJournal
     {
         lock (_gate)
         {
-            var document = LoadUnlocked();
+            MigrateLegacyUnlocked();
             SnapshotIntegrity.Seal(snapshot);
-            var index = document.Items.FindIndex(i => i.ItemId == snapshot.ItemId);
-            if (index >= 0)
-            {
-                document.Items[index] = snapshot;
-            }
-            else
-            {
-                document.Items.Add(snapshot);
-            }
-
-            SaveUnlocked(document);
+            WriteItemUnlocked(snapshot);
         }
     }
 
-    private JournalDocument LoadUnlocked()
+    private void WriteItemUnlocked(RecoverySnapshot item)
     {
-        if (!File.Exists(_journalPath))
+        if (!SnapshotStore.IsValidItemId(item.ItemId))
         {
-            return new JournalDocument();
+            throw new ArgumentException("Item id must be 32 hexadecimal characters.");
         }
 
         var key = LoadRestoreKeyUnlocked();
-        var sealedBytes = DurableFile.ReadAllBytes(_journalPath);
-        var json = AesGcmBox.Open(key, sealedBytes, "nlock-journal-v1"u8);
-        return VerifiedDocument(json);
-    }
-
-    // Items keep their own timestamps and sequence numbers; only the changed item is resealed by Upsert.
-    private void SaveUnlocked(JournalDocument document)
-    {
-        var key = LoadRestoreKeyUnlocked();
-        var json = JsonSerializer.SerializeToUtf8Bytes(document, JsonOptions);
-        var sealedBytes = AesGcmBox.Seal(key, json, "nlock-journal-v1"u8);
-        DurableFile.WriteAllBytes(_journalPath, sealedBytes);
-    }
-
-    private static JournalDocument VerifiedDocument(byte[] json)
-    {
-        var document = JsonSerializer.Deserialize<JournalDocument>(json, JsonOptions) ?? new JournalDocument();
-        var valid = new List<RecoverySnapshot>(document.Items.Count);
-        var rejected = 0;
-        foreach (var item in document.Items)
+        var childrenFile = Path.Combine(_itemsDirectory, item.ItemId + ChildrenSuffix);
+        if (item.Children.Count > 0 && !File.Exists(childrenFile))
         {
-            try
-            {
-                SnapshotIntegrity.Verify(item);
-                valid.Add(item);
-            }
-            catch (InvalidDataException)
-            {
-                rejected++;
-            }
+            var childJson = JsonSerializer.SerializeToUtf8Bytes(item.Children, JsonOptions);
+            DurableFile.WriteAllBytes(childrenFile, AesGcmBox.Seal(key, childJson, AssociatedData));
         }
 
-        return new JournalDocument { Version = document.Version, Items = valid, RejectedCount = rejected };
+        var main = item.Children.Count > 0 ? item.WithChildren([]) : item;
+        var json = JsonSerializer.SerializeToUtf8Bytes(main, JsonOptions);
+        DurableFile.WriteAllBytes(Path.Combine(_itemsDirectory, item.ItemId + ".bin"), AesGcmBox.Seal(key, json, AssociatedData));
+    }
+
+    private const string ChildrenSuffix = ".children.bin";
+
+    /// <summary>
+    /// Moves entries from the single-file journal of earlier builds into per-item files.
+    /// </summary>
+    private void MigrateLegacyUnlocked()
+    {
+        if (!File.Exists(_legacyJournalPath))
+        {
+            return;
+        }
+
+        var key = LoadRestoreKeyUnlocked();
+        try
+        {
+            var json = AesGcmBox.Open(key, DurableFile.ReadAllBytes(_legacyJournalPath), AssociatedData);
+            var legacy = JsonSerializer.Deserialize<JournalDocument>(json, JsonOptions) ?? new JournalDocument();
+            foreach (var item in legacy.Items)
+            {
+                var target = Path.Combine(_itemsDirectory, item.ItemId + ".bin");
+                if (!File.Exists(target) && SnapshotStore.IsValidItemId(item.ItemId))
+                {
+                    SnapshotIntegrity.Seal(item);
+                    WriteItemUnlocked(item);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or System.Security.Cryptography.CryptographicException or InvalidDataException)
+        {
+            // Unreadable legacy journal: recovery snapshots remain the source of truth.
+        }
+
+        File.Delete(_legacyJournalPath);
     }
 
     private byte[] LoadRestoreKeyUnlocked()

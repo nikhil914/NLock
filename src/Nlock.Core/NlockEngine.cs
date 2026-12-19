@@ -72,7 +72,22 @@ public sealed class NlockEngine : IDisposable
 
     public PlatformServices Platform => _platform;
 
-    public SelfHealReport Start() => _selfHeal.Run();
+    /// <summary>
+    /// Finishes interrupted steps. Never throws; when another process holds the lock the
+    /// report says so and nothing is changed.
+    /// </summary>
+    public SelfHealReport Start()
+    {
+        try
+        {
+            using var busy = OperationLock.AcquireIfWritable(_paths.RecoveryFolder, TimeSpan.FromSeconds(5));
+            return _selfHeal.Run();
+        }
+        catch (NlockBusyException)
+        {
+            return new SelfHealReport { SkippedBecauseBusy = true };
+        }
+    }
 
     public FirstRunResult BeginFirstRun(string masterPassword, string recoveryKeyFilePath, string? recoveryFolder = null)
     {
@@ -167,6 +182,7 @@ public sealed class NlockEngine : IDisposable
     {
         _gate.EnsureOpen();
         _policy.EnsureCanQuickLock(folderPath);
+        using var busy = OperationLock.Acquire(_paths.RecoveryFolder);
         EnsureNotAlreadyLocked(folderPath);
         return _quickLock.Lock(folderPath, action);
     }
@@ -268,6 +284,7 @@ public sealed class NlockEngine : IDisposable
     /// </summary>
     public RecoverySnapshot Repair(string itemId)
     {
+        using var busy = OperationLock.Acquire(_paths.RecoveryFolder);
         var snapshot = ListItems().FirstOrDefault(s => s.ItemId == itemId)
             ?? throw new InvalidOperationException("No lock record " + itemId);
         if (snapshot.State is ItemState.Unlocked or ItemState.Orphaned)
@@ -284,6 +301,7 @@ public sealed class NlockEngine : IDisposable
     /// </summary>
     public RecoverySnapshot Relink(string itemId, string newPath)
     {
+        using var busy = OperationLock.Acquire(_paths.RecoveryFolder);
         var snapshot = ListItems().FirstOrDefault(s => s.ItemId == itemId)
             ?? throw new InvalidOperationException("No lock record " + itemId);
         if (snapshot.State != ItemState.Orphaned)
@@ -334,6 +352,7 @@ public sealed class NlockEngine : IDisposable
 
     private void UnlockCore(string folderPath)
     {
+        using var busy = OperationLock.Acquire(_paths.RecoveryFolder);
         var snapshot = FindSnapshot(folderPath)
             ?? throw new InvalidOperationException("No lock snapshot for " + folderPath);
         _quickLock.Unlock(snapshot);

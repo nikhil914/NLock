@@ -11,4 +11,7 @@ public sealed class SelfHealReport
 
     /// <summary>Recovery snapshot files that could not be read.</summary>
     public List<string> DamagedSnapshots { get; } = [];
+
+    /// <summary>Another Nlock window or the recovery tool was busy; try again later.</summary>
+    public bool SkippedBecauseBusy { get; init; }
 }
