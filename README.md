@@ -41,3 +41,7 @@ A Linux run cannot sign off:
 - `icacls /save` backups
 
 See `docs/developer/linux-verification.md`.
+
+## CI
+
+GitHub Actions runs build and tests on Ubuntu for pull requests and pushes to `main`. Windows-only tests are skipped there; run `dotnet test Nlock.sln` on a Windows 10/11 machine before a release.
