@@ -79,9 +79,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void ApplySelfHeal(Nlock.Core.SelfHeal.SelfHealReport report)
     {
-        if (report.Repaired.Count > 0 || report.Orphaned.Count > 0 || report.Failed.Count > 0)
+        if (report.Repaired.Count > 0 || report.Orphaned.Count > 0 || report.Failed.Count > 0 || report.NeedsAttention.Count > 0)
         {
-            Status = $"Startup repair: {report.Repaired.Count} repaired, {report.Orphaned.Count} missing, {report.Failed.Count} failed.";
+            Status = $"Startup repair: {report.Repaired.Count} repaired, {report.Orphaned.Count} missing, {report.Failed.Count} failed, {report.NeedsAttention.Count} still need repair.";
         }
     }
 
@@ -161,19 +161,19 @@ public sealed partial class MainViewModel : ObservableObject
         if (!_engine.GateOpen)
         {
             Error = UiCopy.GateClosed;
-            item.IsLocked = item.State == ItemState.Locked;
-            return;
-        }
-
-        if (item.State == ItemState.Locked)
-        {
-            await UnlockItemAsync(item).ConfigureAwait(true);
+            item.IsLocked = item.State != ItemState.Unlocked;
             return;
         }
 
         if (item.State == ItemState.Unlocked)
         {
             await RelockItemAsync(item).ConfigureAwait(true);
+            return;
+        }
+
+        if (item.CanToggle)
+        {
+            await UnlockItemAsync(item).ConfigureAwait(true);
         }
     }
 
@@ -245,17 +245,18 @@ public sealed partial class MainViewModel : ObservableObject
         var prompt = _ui.PromptUnlock(item.Name);
         if (prompt is null)
         {
-            item.IsLocked = true;
+            item.IsLocked = item.State != ItemState.Unlocked;
             return;
         }
 
+        var repairing = item.NeedsRepair;
         item.IsBusy = true;
         IsBusy = true;
         try
         {
-            await Task.Run(() => UnlockWithPrompt(item.Path, prompt)).ConfigureAwait(true);
+            await Task.Run(() => UnlockOrRepair(item, prompt)).ConfigureAwait(true);
             RefreshFromEngine();
-            Status = "Folder unlocked.";
+            Status = repairing ? "Folder repaired and unlocked." : "Folder unlocked.";
         }
         catch (Exception ex)
         {
@@ -267,6 +268,41 @@ public sealed partial class MainViewModel : ObservableObject
             item.IsBusy = false;
             IsBusy = false;
         }
+    }
+
+    private void UnlockOrRepair(FolderItemViewModel item, UnlockPromptResult prompt)
+    {
+        if (item.NeedsRepair)
+        {
+            Authenticate(prompt);
+            _engine.Repair(item.ItemId);
+            return;
+        }
+
+        UnlockWithPrompt(item.Path, prompt);
+    }
+
+    private void Authenticate(UnlockPromptResult prompt)
+    {
+        if (!string.IsNullOrWhiteSpace(prompt.Password))
+        {
+            _engine.AuthenticatePassword(prompt.Password);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(prompt.RecoveryCode))
+        {
+            _engine.AuthenticateRecoveryCode(prompt.RecoveryCode);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(prompt.RecoveryKeyFilePath))
+        {
+            _engine.AuthenticateRecoveryKeyFile(prompt.RecoveryKeyFilePath);
+            return;
+        }
+
+        throw new InvalidOperationException("Enter the master password or a recovery key.");
     }
 
     private void UnlockWithPrompt(string path, UnlockPromptResult prompt)

@@ -104,4 +104,51 @@ public class RecoveryRestoreTests
             }
         }
     }
+
+    [Fact]
+    public void UninstallRestore_RestoresEveryLockedFolderWithoutPassword()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nlock-uninst-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(root, "item");
+        var data = Path.Combine(root, "data");
+        var recovery = Path.Combine(root, "recovery");
+        var keyPath = Path.Combine(root, "Nlock-Recovery.key");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "file.txt"), "uninstall-me");
+
+        try
+        {
+            using var engine = new NlockEngine(
+                new NlockPaths(data, recovery),
+                PlatformServices.CreateDefault(),
+                kdf: KdfParameters.Testing);
+            var first = engine.BeginFirstRun("master-password", keyPath, recovery);
+            engine.ConfirmRecoveryFile(keyPath);
+            engine.ConfirmRecoveryCode(first.RecoveryCode);
+            engine.QuickLock(folder, QuickLockAction.HideAndLock);
+
+            var exit = Program.Run(["uninstall-restore", "--recovery-folder", recovery, "--data-folder", data, "--yes"]);
+            Assert.Equal(0, exit);
+            Assert.Equal("uninstall-me", File.ReadAllText(Path.Combine(folder, "file.txt")));
+            Assert.False(engine.Platform.Access.LooksLocked(folder));
+        }
+        finally
+        {
+            try
+            {
+                if (!OperatingSystem.IsWindows() && Directory.Exists(folder))
+                {
+                    File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                }
+
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, recursive: true);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
 }

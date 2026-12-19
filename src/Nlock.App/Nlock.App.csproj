@@ -20,5 +20,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Nlock.Core\Nlock.Core.csproj" />
     <ProjectReference Include="..\Nlock.Platform\Nlock.Platform.csproj" />
+    <ProjectReference Include="..\Nlock.QuickLock\Nlock.QuickLock.csproj" />
   </ItemGroup>
 </Project>

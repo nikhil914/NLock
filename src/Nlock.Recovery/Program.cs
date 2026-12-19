@@ -53,6 +53,14 @@ public static class Program
                 HasFlag(args, "--all"),
                 HasFlag(args, "--yes"),
                 input ?? Console.In),
+            "uninstall-restore" => Restore(
+                recoveryFolder,
+                dataFolder,
+                itemId: null,
+                path: null,
+                all: true,
+                assumeYes: HasFlag(args, "--yes"),
+                input ?? Console.In),
             "guide" => Guide(recoveryFolder, GetOption(args, "--path") ?? (args.Length > 1 && !args[1].StartsWith("--", StringComparison.Ordinal) ? args[1] : null)),
             "vault-open" => RefuseVault(),
             "reset-password" => RefuseVault(),
@@ -224,6 +232,7 @@ public static class Program
         Console.WriteLine("Nlock.Recovery — offline Quick Lock restore. No master password.");
         Console.WriteLine("  list    [--recovery-folder <dir>]");
         Console.WriteLine("  restore [--recovery-folder <dir>] [--data-folder <dir>] (--item <id> | --path <folder> | --all [--yes])");
+        Console.WriteLine("  uninstall-restore [--recovery-folder <dir>] [--data-folder <dir>] [--yes]");
         Console.WriteLine("  guide   [--recovery-folder <dir>] [--path <folder>]");
     }
 }

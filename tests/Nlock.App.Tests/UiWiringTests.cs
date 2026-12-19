@@ -96,6 +96,43 @@ public class UiWiringTests
     }
 
     [Fact]
+    public async Task Dashboard_RepairsFailedNeedsRepair()
+    {
+        using var fx = new UiFixture();
+        fx.CompleteOnboarding();
+        File.WriteAllText(Path.Combine(fx.Folder, "secret.txt"), "keep me");
+        var locked = fx.Engine.QuickLock(fx.Folder, QuickLockAction.HideAndLock);
+        locked.State = ItemState.FailedNeedsRepair;
+        fx.Engine.Snapshots.Write(locked);
+
+        var main = fx.CreateMain();
+        Assert.Single(main.VisibleItems);
+        Assert.True(main.VisibleItems[0].CanToggle);
+        Assert.Equal("Needs repair", main.VisibleItems[0].StateLabel);
+
+        fx.Ui.UnlockResult = new UnlockPromptResult { Password = "master-password" };
+        await main.ToggleLockCommand.ExecuteAsync(main.VisibleItems[0]);
+        Assert.Equal("keep me", File.ReadAllText(Path.Combine(fx.Folder, "secret.txt")));
+        Assert.False(main.VisibleItems[0].IsLocked);
+        Assert.Equal(ItemState.Unlocked, fx.Engine.ListItems().Single(item => item.ItemId == locked.ItemId).State);
+    }
+
+    [Fact]
+    public void Settings_RestoreAllForUninstall_DoesNotNeedThePassword()
+    {
+        using var fx = new UiFixture();
+        fx.CompleteOnboarding();
+        File.WriteAllText(Path.Combine(fx.Folder, "secret.txt"), "keep me");
+        fx.Engine.QuickLock(fx.Folder, QuickLockAction.HideAndLock);
+
+        var settings = new SettingsViewModel(fx.Engine, fx.Settings, fx.Ui);
+        settings.RestoreAllForUninstallCommand.Execute(null);
+        Assert.Contains("Restored", settings.Status, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("keep me", File.ReadAllText(Path.Combine(fx.Folder, "secret.txt")));
+        Assert.False(fx.Engine.Platform.Access.LooksLocked(fx.Folder));
+    }
+
+    [Fact]
     public void Settings_ResetPassword_UsesRecoveryCode()
     {
         using var fx = new UiFixture();

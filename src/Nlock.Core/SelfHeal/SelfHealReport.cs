@@ -6,7 +6,7 @@ public sealed class SelfHealReport
     public List<string> Orphaned { get; } = [];
     public List<string> Failed { get; } = [];
 
-    /// <summary>Items left in FailedNeedsRepair from an earlier run; the user decides what to do.</summary>
+    /// <summary>Items that still need repair after self-heal tried to restore them.</summary>
     public List<string> NeedsAttention { get; } = [];
 
     /// <summary>Recovery snapshot files that could not be read.</summary>

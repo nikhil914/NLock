@@ -128,6 +128,7 @@ public sealed class NlockEngine : IDisposable
                 ? RecoveryKeyFile.WriteUnprotected(recoveryKey)
                 : RecoveryKeyFile.WritePasswordProtected(recoveryKey, keyFilePassword, _kdf));
             WriteRecoveryReadme(folder);
+            CopyRecoveryTool(folder);
 
             return new FirstRunResult
             {
@@ -216,6 +217,28 @@ public sealed class NlockEngine : IDisposable
         using var busy = OperationLock.Acquire(_paths.RecoveryFolder);
         EnsureNotAlreadyLocked(folderPath);
         return _quickLock.Lock(folderPath, action);
+    }
+
+    public void AuthenticatePassword(string password) => _auth.AuthenticatePassword(password);
+
+    public void AuthenticateRecoveryCode(string recoveryCode)
+    {
+        var secret = _auth.AuthenticateRecoveryCode(recoveryCode);
+        SecretBuffer.Zero(secret);
+    }
+
+    public void AuthenticateRecoveryKeyFile(string recoveryKeyFilePath, string? filePassword = null)
+    {
+        var key = RecoveryKeyFile.Read(DurableFile.ReadAllText(recoveryKeyFilePath), filePassword, _kdf);
+        try
+        {
+            var secret = _auth.AuthenticateRecoveryKey(key);
+            SecretBuffer.Zero(secret);
+        }
+        finally
+        {
+            SecretBuffer.Zero(key);
+        }
     }
 
     public void UnlockWithPassword(string folderPath, string password)
@@ -308,6 +331,29 @@ public sealed class NlockEngine : IDisposable
         }
 
         return SnapshotMerge.Merge(_snapshots.ReadAll(), journalItems);
+    }
+
+    /// <summary>
+    /// Password-free restore of every Quick Lock item that is not already unlocked.
+    /// Used before uninstall. If any item fails, the caller must leave Nlock installed.
+    /// </summary>
+    public RestoreReport RestoreAllForUninstall()
+    {
+        using var busy = OperationLock.Acquire(_paths.RecoveryFolder);
+        var report = _quickLock.Restore.RestoreAllLocked();
+        foreach (var snapshot in report.Restored)
+        {
+            try
+            {
+                _journal.Upsert(snapshot);
+            }
+            catch (Exception)
+            {
+                // Recovery snapshots remain the password-free source of truth.
+            }
+        }
+
+        return report;
     }
 
     /// <summary>
@@ -445,6 +491,22 @@ public sealed class NlockEngine : IDisposable
             If a snapshot is missing: restore the DACL first, then attrib -s -h.
             Prefer icacls /restore from the icacls folder over icacls /reset.
             Deep Lock needs the master password or the Master Recovery Key.
+            Before uninstalling, run: Nlock.Recovery uninstall-restore --yes
             """);
+    }
+
+    private static void CopyRecoveryTool(string folder)
+    {
+        foreach (var name in new[] { "Nlock.Recovery.exe", "Nlock.Recovery.dll", "Nlock.Recovery" })
+        {
+            var source = Path.Combine(AppContext.BaseDirectory, name);
+            var dest = Path.Combine(folder, name);
+            if (!File.Exists(source) || File.Exists(dest))
+            {
+                continue;
+            }
+
+            File.Copy(source, dest);
+        }
     }
 }
