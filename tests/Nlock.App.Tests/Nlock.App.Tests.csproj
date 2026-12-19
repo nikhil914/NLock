@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>Nlock.App.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Nlock.Core\Nlock.Core.csproj" />
+    <ProjectReference Include="..\..\src\Nlock.Crypto\Nlock.Crypto.csproj" />
+    <ProjectReference Include="..\..\src\Nlock.Journal\Nlock.Journal.csproj" />
+    <ProjectReference Include="..\..\src\Nlock.Platform\Nlock.Platform.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\Nlock.App\Services\IUserInteraction.cs" Link="App\IUserInteraction.cs" />
+    <Compile Include="..\..\src\Nlock.App\Services\UiCopy.cs" Link="App\UiCopy.cs" />
+    <Compile Include="..\..\src\Nlock.App\Services\UiSettings.cs" Link="App\UiSettings.cs" />
+    <Compile Include="..\..\src\Nlock.App\ViewModels\FolderItemViewModel.cs" Link="App\FolderItemViewModel.cs" />
+    <Compile Include="..\..\src\Nlock.App\ViewModels\MainViewModel.cs" Link="App\MainViewModel.cs" />
+    <Compile Include="..\..\src\Nlock.App\ViewModels\OnboardingViewModel.cs" Link="App\OnboardingViewModel.cs" />
+    <Compile Include="..\..\src\Nlock.App\ViewModels\SettingsViewModel.cs" Link="App\SettingsViewModel.cs" />
+  </ItemGroup>
+</Project>

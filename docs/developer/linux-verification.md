@@ -1,6 +1,6 @@
 # Linux verification notes
 
-This engine was implemented against the approved Windows design and tested on Linux.
+This engine and WPF UI were implemented against the approved Windows design and tested on Linux where the stack allows.
 
 ## Verified on Linux
 
@@ -11,9 +11,14 @@ This engine was implemented against the approved Windows design and tested on Li
 - Password-free restore, including Recovery CLI and missing operational journal
 - Crash self-heal of `LockIntent`
 - Deep Lock stub refuses vaulting
+- WPF project compiles with `EnableWindowsTargeting`
+- ViewModel wiring tests: onboarding gate, drop-to-lock, search, unlock prompt, Lock All, password reset
 
 ## Not verified here (needs Windows 10 22H2 and Windows 11)
 
+- Running `Nlock.exe` on a real desktop
+- Mica/Acrylic backdrop, Fluent title bar, dark/light visual theme
+- Drag-and-drop from File Explorer
 - NTFS `DirectorySecurity` / exact lock DACL on root and children
 - Native `FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM`
 - Explorer hide behavior and `SHChangeNotify`

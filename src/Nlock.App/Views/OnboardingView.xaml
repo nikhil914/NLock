@@ -1,0 +1,86 @@
+<UserControl x:Class="Nlock.App.Views.OnboardingView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <Grid Margin="32">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock FontSize="13" Opacity="0.7" Text="{Binding Step, StringFormat=Step {0} of 3}" />
+        <TextBlock Grid.Row="1" Margin="0,8,0,20" FontSize="28" FontWeight="SemiBold" Text="{Binding StepTitle}" />
+
+        <ScrollViewer Grid.Row="2">
+            <Grid>
+                <StackPanel x:Name="Step1Panel">
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,16"
+                               Text="This password unlocks Nlock. It is never stored. Quick Lock restore still works without it." />
+                    <TextBlock Margin="0,0,0,6" Text="Master password" />
+                    <PasswordBox x:Name="PasswordBox" Margin="0,0,0,12" PasswordChanged="PasswordBox_PasswordChanged" />
+                    <TextBlock Margin="0,0,0,6" Text="Confirm password" />
+                    <PasswordBox x:Name="ConfirmPasswordBox" Margin="0,0,0,16" PasswordChanged="ConfirmPasswordBox_PasswordChanged" />
+                    <ui:Button Appearance="Primary" Content="Continue" Command="{Binding ContinueFromPasswordCommand}" HorizontalAlignment="Left" />
+                </StackPanel>
+
+                <StackPanel x:Name="Step2Panel" Visibility="Collapsed">
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,12"
+                               Text="Save the .key file and the recovery code. Nothing locks until both are confirmed." />
+                    <TextBlock Margin="0,0,0,6" Text="Recovery folder" />
+                    <DockPanel Margin="0,0,0,12">
+                        <ui:Button DockPanel.Dock="Right" Margin="8,0,0,0" Content="Browse" Command="{Binding BrowseRecoveryFolderCommand}" />
+                        <ui:TextBox Text="{Binding RecoveryFolder, UpdateSourceTrigger=PropertyChanged}" />
+                    </DockPanel>
+                    <ui:Button Content="Generate and save recovery key"
+                               Command="{Binding GenerateAndSaveRecoveryKeyCommand}"
+                               HorizontalAlignment="Left"
+                               Margin="0,0,0,12" />
+                    <TextBlock Margin="0,0,0,6" Text="Saved key file" />
+                    <ui:TextBox Text="{Binding RecoveryKeyFilePath}" IsReadOnly="True" Margin="0,0,0,8" />
+                    <ui:Button Content="Confirm saved key file"
+                               Command="{Binding ConfirmSavedFileCommand}"
+                               HorizontalAlignment="Left"
+                               Margin="0,0,0,16" />
+                    <TextBlock Margin="0,0,0,6" Text="Recovery code" />
+                    <ui:TextBox Text="{Binding RecoveryCode}" IsReadOnly="True" Margin="0,0,0,8" />
+                    <ui:Button Content="Copy code" Command="{Binding CopyRecoveryCodeCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" />
+                    <TextBlock Margin="0,0,0,6" Text="Type the recovery code to confirm" />
+                    <ui:TextBox Text="{Binding TypedRecoveryCode, UpdateSourceTrigger=PropertyChanged}"
+                                PlaceholderText="NLOCK-XXXX-..."
+                                Margin="0,0,0,8" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                        <ui:Button Content="Confirm recovery code" Command="{Binding ConfirmTypedCodeCommand}" Margin="0,0,8,0" />
+                        <ui:Button Appearance="Primary" Content="Continue" Command="{Binding ContinueFromRecoveryCommand}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding FileConfirmed, StringFormat=Key file confirmed: {0}}" />
+                    <TextBlock Text="{Binding CodeConfirmed, StringFormat=Recovery code confirmed: {0}}" Margin="0,0,0,8" />
+                    <ui:Button Content="Start over" Command="{Binding StartOverCommand}" HorizontalAlignment="Left" />
+                </StackPanel>
+
+                <StackPanel x:Name="Step3Panel" Visibility="Collapsed">
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
+                               Text="Lock your first folder with Quick Lock. Deep Lock is not available in this build." />
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,16" Opacity="0.85"
+                               Text="Quick Lock hides this folder and denies ordinary access on this PC. It does not encrypt files. Any Administrator account on this PC can still open it." />
+                    <DockPanel Margin="0,0,0,16">
+                        <ui:Button DockPanel.Dock="Right" Margin="8,0,0,0" Content="Browse" Command="{Binding BrowseFirstFolderCommand}" />
+                        <ui:TextBox Text="{Binding FirstFolderPath, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Folder path" />
+                    </DockPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <ui:Button Appearance="Primary"
+                                   Content="Lock first folder"
+                                   Command="{Binding LockFirstFolderCommand}"
+                                   Margin="0,0,8,0" />
+                        <ui:Button Content="Skip for now" Command="{Binding SkipFirstLockCommand}" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="3" Margin="0,16,0,0">
+            <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Opacity="0.85" />
+            <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Foreground="#C42B1C" Margin="0,6,0,0" />
+        </StackPanel>
+    </Grid>
+</UserControl>
