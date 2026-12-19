@@ -22,23 +22,48 @@ public static class IcaclsBackup
         return output;
     }
 
+    private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(5);
+
     private static void WriteWindows(string folderPath, string output)
     {
         var start = new ProcessStartInfo
         {
             FileName = "icacls",
-            ArgumentList = { LongPath.WithoutPrefix(Path.GetFullPath(folderPath)), "/save", output, "/t" },
+            ArgumentList = { LongPath.WithoutPrefix(Path.GetFullPath(folderPath)), "/save", output, "/t", "/q" },
             RedirectStandardError = true,
             RedirectStandardOutput = true,
-            UseShellExecute = false
+            UseShellExecute = false,
+            CreateNoWindow = true
         };
 
         using var process = Process.Start(start) ?? throw new QuickLockException("Failed to start icacls.");
+
+        // Drain both pipes while icacls runs; a full pipe would block it forever.
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(Timeout))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            throw new QuickLockException($"icacls /save did not finish within {Timeout.TotalMinutes:0} minutes.");
+        }
+
         process.WaitForExit();
         if (process.ExitCode != 0)
         {
-            var error = process.StandardError.ReadToEnd();
-            throw new QuickLockException("icacls /save failed: " + error);
+            var error = stderr.GetAwaiter().GetResult();
+            if (string.IsNullOrWhiteSpace(error))
+            {
+                error = stdout.GetAwaiter().GetResult();
+            }
+
+            throw new QuickLockException("icacls /save failed: " + error.Trim());
         }
     }
 }

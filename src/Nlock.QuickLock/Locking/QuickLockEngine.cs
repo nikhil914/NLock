@@ -59,8 +59,8 @@ public sealed class QuickLockEngine
         }
         catch (Exception ex)
         {
-            MarkFailed(snapshot, ex);
-            throw new QuickLockException("Quick Lock failed after snapshot. Recovery snapshot is on disk.", ex);
+            RollBack(snapshot, ex);
+            throw new QuickLockException("Quick Lock failed and was rolled back: " + ex.Message, ex);
         }
 
         TryUpsertJournal(snapshot);
@@ -85,6 +85,26 @@ public sealed class QuickLockEngine
         snapshot.State = ItemState.Unlocked;
         _snapshots.Write(snapshot);
         TryUpsertJournal(snapshot);
+    }
+
+    /// <summary>
+    /// Undoes a partial lock from the snapshot. If that fails too, the item needs repair.
+    /// </summary>
+    private void RollBack(RecoverySnapshot snapshot, Exception error)
+    {
+        try
+        {
+            _restore.RestoreSnapshot(snapshot);
+            snapshot.LastError = error.Message;
+            _snapshots.Write(snapshot);
+            TryUpsertJournal(snapshot);
+        }
+        catch (Exception)
+        {
+            MarkFailed(snapshot, error);
+            throw new QuickLockException(
+                "Quick Lock failed and could not be rolled back. The folder needs repair: " + error.Message, error);
+        }
     }
 
     /// <summary>

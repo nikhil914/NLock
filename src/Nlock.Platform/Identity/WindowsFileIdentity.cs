@@ -21,6 +21,7 @@ public sealed class WindowsFileIdentity : IFileIdentity
     private static readonly EnumerationOptions SearchOptions = new()
     {
         RecurseSubdirectories = true,
+        MaxRecursionDepth = 4,
         IgnoreInaccessible = true,
         AttributesToSkip = FileAttributes.ReparsePoint
     };
@@ -75,9 +76,36 @@ public sealed class WindowsFileIdentity : IFileIdentity
             throw new IOException($"Unable to read file identity for '{path}'.");
         }
 
+        // Same 32-bit serial as GetVolumeInformation, which the snapshot records.
+        var serial = info.VolumeSerialNumber;
+
+        // FILE_ID_INFO carries ReFS's 128-bit ids; on NTFS the high half is zero.
+        if (GetFileInformationByHandleEx(handle, FileIdInfoClass, out var idInfo, Marshal.SizeOf<FileIdInfo>()))
+        {
+            return new FileIdentity(serial, idInfo.FileIdLow ^ idInfo.FileIdHigh);
+        }
+
         var fileId = ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow;
-        return new FileIdentity(info.VolumeSerialNumber, fileId);
+        return new FileIdentity(serial, fileId);
     }
+
+    private const int FileIdInfoClass = 18;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileIdInfo
+    {
+        public ulong VolumeSerialNumber;
+        public ulong FileIdLow;
+        public ulong FileIdHigh;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [SupportedOSPlatform("windows")]
+    private static extern bool GetFileInformationByHandleEx(
+        SafeFileHandle hFile,
+        int fileInformationClass,
+        out FileIdInfo lpFileInformation,
+        int dwBufferSize);
 
     private const uint FileFlagBackupSemantics = 0x02000000;
 
