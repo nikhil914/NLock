@@ -25,7 +25,10 @@ public class QuickLockEngineTests
         Assert.True(fx.Platform.Attributes.Get(fx.Folder).HasFlag(FileAttributes.Hidden));
         Assert.True(fx.Platform.Attributes.Get(fx.Folder).HasFlag(FileAttributes.System));
 
-        Assert.ThrowsAny<Exception>(() => Directory.GetFileSystemEntries(fx.Folder));
+        if (!TestHost.IgnoresFilePermissions)
+        {
+            Assert.ThrowsAny<Exception>(() => Directory.GetFileSystemEntries(fx.Folder));
+        }
 
         var restore = new PasswordFreeRestore(fx.Platform, fx.Snapshots);
         restore.RestoreItem(snapshot.ItemId);

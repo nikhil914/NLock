@@ -37,7 +37,10 @@ public class LockHideUnlockRecoverTests
         var attrs = fx.Engine.Platform.Attributes.Get(fx.Folder);
         Assert.True(attrs.HasFlag(FileAttributes.Hidden));
         Assert.True(attrs.HasFlag(FileAttributes.System));
-        Assert.ThrowsAny<Exception>(() => Directory.GetFiles(fx.Folder));
+        if (!TestHost.IgnoresFilePermissions)
+        {
+            Assert.ThrowsAny<Exception>(() => Directory.GetFiles(fx.Folder));
+        }
 
         Assert.Throws<UnauthorizedAccessException>(() => fx.Engine.UnlockWithPassword(fx.Folder, "wrong"));
         fx.Engine.UnlockWithPassword(fx.Folder, "master-password");
