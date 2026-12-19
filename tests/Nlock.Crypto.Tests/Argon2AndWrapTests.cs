@@ -10,7 +10,7 @@ public class Argon2AndWrapTests
     {
         var secret = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
         var wrap = PasswordWrap.Wrap("correct horse", secret, KdfParameters.Testing);
-        var opened = PasswordWrap.Unwrap("correct horse", wrap);
+        var opened = PasswordWrap.Unwrap("correct horse", wrap, KdfParameters.Testing);
         Assert.Equal(secret, opened);
     }
 
@@ -19,7 +19,7 @@ public class Argon2AndWrapTests
     {
         var secret = new byte[32];
         var wrap = PasswordWrap.Wrap("right", secret, KdfParameters.Testing);
-        Assert.Throws<UnauthorizedAccessException>(() => PasswordWrap.Unwrap("wrong", wrap));
+        Assert.Throws<UnauthorizedAccessException>(() => PasswordWrap.Unwrap("wrong", wrap, KdfParameters.Testing));
     }
 
     [Fact]

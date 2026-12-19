@@ -28,15 +28,13 @@ public static class PasswordWrap
         }
     }
 
-    public static byte[] Unwrap(string password, WrappedSecret wrap)
+    /// <summary>
+    /// Opens a wrap. Parameters weaker than <paramref name="minimum"/> (production by default)
+    /// or beyond the caps are refused before any key derivation runs.
+    /// </summary>
+    public static byte[] Unwrap(string password, WrappedSecret wrap, KdfParameters? minimum = null)
     {
-        wrap.Kdf.RejectIfDowngrade(new KdfParameters(
-            KdfParameters.Argon2id,
-            MemoryKiB: 1,
-            Iterations: 1,
-            Parallelism: 1,
-            SaltBytes: 8,
-            OutputBytes: 16));
+        wrap.Kdf.RejectIfOutOfRange(minimum ?? KdfParameters.Production);
 
         var salt = Convert.FromBase64String(wrap.SaltBase64);
         var kek = Argon2idKdf.Derive(password, salt, wrap.Kdf);

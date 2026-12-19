@@ -2,6 +2,18 @@
 
 Windows 10/11 folder locker and hider. This repository contains the core locking and recovery engine plus the WPF Fluent UI.
 
+## What Quick Lock protects against
+
+Quick Lock hides a folder and blocks casual access: someone browsing your files in Explorer, a family member on a shared account, an app that scans your folders. It is not encryption. Anyone signed in as you on this PC can undo it, because the folder's owner can always change its permissions (Properties > Security, `icacls`, or `Nlock.Recovery`, which needs no password by design so you can never lose access). An administrator on the PC can undo it too.
+
+For protection against someone who can use your Windows account, use Deep Lock (encrypted vaults) once it ships, or BitLocker.
+
+Also good to know:
+
+- Windows Backup, File History, Windows Search and OneDrive can't read a locked folder, so they skip it while it's locked.
+- Hidden folders show up when "Show protected operating system files" is on in Explorer.
+- The recovery folder lists every locked folder by path. Keep it on this PC, not in a cloud-sync folder. The default is `%USERPROFILE%\Nlock Recovery`.
+
 ## What this build includes
 
 - Recovery-key gate: nothing locks until the `.key` file **and** the recovery code are confirmed

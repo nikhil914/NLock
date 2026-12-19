@@ -16,6 +16,8 @@ public sealed class RecoveryGate
         _configPath = configPath;
     }
 
+    public string ConfigPath => _configPath;
+
     public EngineConfig Load()
     {
         if (!File.Exists(_configPath))

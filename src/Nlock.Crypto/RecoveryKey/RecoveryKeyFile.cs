@@ -49,7 +49,7 @@ public static class RecoveryKeyFile
         return sb.ToString();
     }
 
-    public static byte[] Read(string contents, string? password = null)
+    public static byte[] Read(string contents, string? password = null, KdfParameters? minimum = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(contents);
         var map = Parse(contents);
@@ -80,15 +80,15 @@ public static class RecoveryKeyFile
             {
                 Kdf = new KdfParameters(
                     KdfParameters.Argon2id,
-                    int.Parse(Require(map, "kdf-memory-kib")),
-                    int.Parse(Require(map, "kdf-iterations")),
-                    int.Parse(Require(map, "kdf-parallelism")),
+                    RequireInt(map, "kdf-memory-kib"),
+                    RequireInt(map, "kdf-iterations"),
+                    RequireInt(map, "kdf-parallelism"),
                     SaltBytes: 16,
                     OutputBytes: 32),
                 SaltBase64 = Require(map, "salt"),
                 CiphertextBase64 = Require(map, "wrap")
             };
-            return PasswordWrap.Unwrap(password, wrap);
+            return PasswordWrap.Unwrap(password, wrap, minimum);
         }
 
         throw new InvalidDataException($"Unknown recovery key protection '{protection}'.");
@@ -123,6 +123,11 @@ public static class RecoveryKeyFile
 
         return map;
     }
+
+    private static int RequireInt(Dictionary<string, string> map, string key) =>
+        int.TryParse(Require(map, key), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value)
+            ? value
+            : throw new InvalidDataException($"Recovery key file has an invalid '{key}'.");
 
     private static string Require(Dictionary<string, string> map, string key) =>
         map.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
