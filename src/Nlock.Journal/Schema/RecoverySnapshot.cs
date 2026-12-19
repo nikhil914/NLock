@@ -16,5 +16,36 @@ public sealed class RecoverySnapshot
     public required List<ChildSnapshot> Children { get; init; }
     public required DateTimeOffset CreatedUtc { get; init; }
     public DateTimeOffset UpdatedUtc { get; set; }
+
+    /// <summary>
+    /// Incremented on every write of this item. The copy with the higher value is newer,
+    /// whichever store it came from.
+    /// </summary>
+    public long Sequence { get; set; }
+
+    /// <summary>Last restore or lock failure, kept for the repair view.</summary>
+    public string? LastError { get; set; }
+
     public string IntegrityHash { get; set; } = string.Empty;
+
+    public RecoverySnapshot WithPath(string path) => new()
+    {
+        Version = Version,
+        ItemId = ItemId,
+        Path = path,
+        Mode = Mode,
+        Action = Action,
+        State = State,
+        OriginalSddl = OriginalSddl,
+        OriginalAttributes = OriginalAttributes,
+        OwnerSid = OwnerSid,
+        VolumeSerial = VolumeSerial,
+        FileId = FileId,
+        Children = Children,
+        CreatedUtc = CreatedUtc,
+        UpdatedUtc = UpdatedUtc,
+        Sequence = Sequence,
+        LastError = LastError,
+        IntegrityHash = IntegrityHash
+    };
 }

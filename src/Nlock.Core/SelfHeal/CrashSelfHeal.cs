@@ -35,31 +35,52 @@ public sealed class CrashSelfHeal
         _dataDirectory = dataDirectory;
     }
 
+    /// <summary>
+    /// Finishes interrupted lock and unlock steps. Never throws: problems land in the report.
+    /// </summary>
     public SelfHealReport Run()
     {
         var report = new SelfHealReport();
-        var items = MergeItems();
-
-        foreach (var snapshot in items)
+        foreach (var snapshot in MergeItems(report))
         {
             try
             {
                 Repair(snapshot, report);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 snapshot.State = ItemState.FailedNeedsRepair;
-                Persist(snapshot);
+                snapshot.LastError = ex.Message;
+                TryPersist(snapshot);
                 report.Failed.Add(snapshot.Path);
             }
         }
 
-        _vault.SweepWorkingTrees(_dataDirectory);
+        try
+        {
+            _vault.SweepWorkingTrees(_dataDirectory);
+        }
+        catch (Exception)
+        {
+            // Nothing to sweep in this build; never block startup on it.
+        }
+
         return report;
     }
 
     private void Repair(RecoverySnapshot snapshot, SelfHealReport report)
     {
+        if (snapshot.State is ItemState.Unlocked or ItemState.Orphaned)
+        {
+            return;
+        }
+
+        if (snapshot.State == ItemState.FailedNeedsRepair)
+        {
+            report.NeedsAttention.Add(snapshot.Path);
+            return;
+        }
+
         if (!Directory.Exists(snapshot.Path))
         {
             var found = snapshot.FileId == 0
@@ -73,7 +94,7 @@ public sealed class CrashSelfHeal
                 return;
             }
 
-            snapshot = CloneWithPath(snapshot, found);
+            snapshot = snapshot.WithPath(found);
         }
 
         switch (snapshot.State)
@@ -86,19 +107,15 @@ public sealed class CrashSelfHeal
                     {
                         _platform.Attributes.OrHideAndSystem(snapshot.Path);
                     }
-
-                    snapshot.State = ItemState.Locked;
-                    Persist(snapshot);
-                    report.Repaired.Add(snapshot.Path);
                 }
                 else
                 {
                     _quickLock.Apply(snapshot);
-                    snapshot.State = ItemState.Locked;
-                    Persist(snapshot);
-                    report.Repaired.Add(snapshot.Path);
                 }
 
+                snapshot.State = ItemState.Locked;
+                Persist(snapshot);
+                report.Repaired.Add(snapshot.Path);
                 break;
 
             case ItemState.UnlockIntent:
@@ -113,10 +130,10 @@ public sealed class CrashSelfHeal
                 if (shouldLock && !_platform.Access.LooksLocked(snapshot.Path))
                 {
                     _quickLock.Apply(snapshot);
+                    Persist(snapshot);
                     report.Repaired.Add(snapshot.Path);
                 }
 
-                Persist(snapshot);
                 break;
         }
     }
@@ -134,26 +151,29 @@ public sealed class CrashSelfHeal
         }
     }
 
-    private IReadOnlyList<RecoverySnapshot> MergeItems()
+    private void TryPersist(RecoverySnapshot snapshot)
     {
-        var map = new Dictionary<string, RecoverySnapshot>(StringComparer.OrdinalIgnoreCase);
-        foreach (var snapshot in SafeReadSnapshots())
+        try
         {
-            map[snapshot.ItemId] = snapshot;
+            Persist(snapshot);
         }
+        catch (Exception)
+        {
+            // Recovery folder unwritable; the report still names the item.
+        }
+    }
 
+    private IReadOnlyList<RecoverySnapshot> MergeItems(SelfHealReport report)
+    {
+        var scan = _snapshots.Scan();
+        report.DamagedSnapshots.AddRange(scan.Failures.Select(f => f.File));
+
+        IReadOnlyList<RecoverySnapshot> journalItems = [];
         try
         {
             if (_journal.Exists)
             {
-                foreach (var item in _journal.Load().Items)
-                {
-                    if (!map.TryGetValue(item.ItemId, out var existing)
-                        || item.UpdatedUtc >= existing.UpdatedUtc)
-                    {
-                        map[item.ItemId] = item;
-                    }
-                }
+                journalItems = _journal.Load().Items;
             }
         }
         catch (Exception)
@@ -161,37 +181,6 @@ public sealed class CrashSelfHeal
             // Journal unreadable: recovery-folder snapshots remain the source of truth.
         }
 
-        return map.Values.ToList();
+        return SnapshotMerge.Merge(scan.Items, journalItems);
     }
-
-    private IReadOnlyList<RecoverySnapshot> SafeReadSnapshots()
-    {
-        try
-        {
-            return _snapshots.ReadAll();
-        }
-        catch (Exception)
-        {
-            return [];
-        }
-    }
-
-    private static RecoverySnapshot CloneWithPath(RecoverySnapshot snapshot, string path) => new()
-    {
-        Version = snapshot.Version,
-        ItemId = snapshot.ItemId,
-        Path = path,
-        Mode = snapshot.Mode,
-        Action = snapshot.Action,
-        State = snapshot.State,
-        OriginalSddl = snapshot.OriginalSddl,
-        OriginalAttributes = snapshot.OriginalAttributes,
-        OwnerSid = snapshot.OwnerSid,
-        VolumeSerial = snapshot.VolumeSerial,
-        FileId = snapshot.FileId,
-        Children = snapshot.Children,
-        CreatedUtc = snapshot.CreatedUtc,
-        UpdatedUtc = snapshot.UpdatedUtc,
-        IntegrityHash = snapshot.IntegrityHash
-    };
 }

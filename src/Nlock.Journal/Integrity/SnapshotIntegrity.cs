@@ -41,22 +41,10 @@ public static class SnapshotIntegrity
         }
     }
 
-    private static RecoverySnapshot CloneWithoutHash(RecoverySnapshot snapshot) => new()
+    private static RecoverySnapshot CloneWithoutHash(RecoverySnapshot snapshot)
     {
-        Version = snapshot.Version,
-        ItemId = snapshot.ItemId,
-        Path = snapshot.Path,
-        Mode = snapshot.Mode,
-        Action = snapshot.Action,
-        State = snapshot.State,
-        OriginalSddl = snapshot.OriginalSddl,
-        OriginalAttributes = snapshot.OriginalAttributes,
-        OwnerSid = snapshot.OwnerSid,
-        VolumeSerial = snapshot.VolumeSerial,
-        FileId = snapshot.FileId,
-        Children = snapshot.Children,
-        CreatedUtc = snapshot.CreatedUtc,
-        UpdatedUtc = snapshot.UpdatedUtc,
-        IntegrityHash = string.Empty
-    };
+        var copy = snapshot.WithPath(snapshot.Path);
+        copy.IntegrityHash = string.Empty;
+        return copy;
+    }
 }

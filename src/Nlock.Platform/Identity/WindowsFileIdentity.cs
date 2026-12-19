@@ -17,6 +17,14 @@ public sealed class WindowsFileIdentity : IFileIdentity
         return ReadWindows(LongPath.Normalize(path));
     }
 
+    // Locked folders deny listing; skip them instead of failing the whole search.
+    private static readonly EnumerationOptions SearchOptions = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint
+    };
+
     public string? FindById(string searchRoot, FileIdentity identity)
     {
         if (!Directory.Exists(searchRoot))
@@ -24,7 +32,7 @@ public sealed class WindowsFileIdentity : IFileIdentity
             return null;
         }
 
-        foreach (var candidate in Directory.EnumerateFileSystemEntries(searchRoot, "*", SearchOption.AllDirectories))
+        foreach (var candidate in Directory.EnumerateFileSystemEntries(searchRoot, "*", SearchOptions))
         {
             try
             {
