@@ -17,6 +17,12 @@ public sealed class AuthService
 
     public void AuthenticatePassword(string password)
     {
+        var secret = UnwrapWithPassword(password);
+        SecretBuffer.Zero(secret);
+    }
+
+    public byte[] UnwrapWithPassword(string password)
+    {
         DelayIfNeeded();
         var config = _gate.Load();
         if (config.PasswordWrap is null)
@@ -27,8 +33,8 @@ public sealed class AuthService
         try
         {
             var secret = PasswordWrap.Unwrap(password, config.PasswordWrap);
-            SecretBuffer.Zero(secret);
             _failures = 0;
+            return secret;
         }
         catch (UnauthorizedAccessException)
         {

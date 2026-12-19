@@ -31,6 +31,13 @@ public sealed class QuickLockEngine
 
     public RecoverySnapshot Lock(string folderPath, QuickLockAction action)
     {
+        if (action is QuickLockAction.Lock or QuickLockAction.HideAndLock
+            && _platform.Access.LooksLocked(folderPath))
+        {
+            throw new QuickLockException(
+                "Folder already looks locked. Its current permissions would be saved as the original.");
+        }
+
         var itemId = Guid.NewGuid().ToString("N");
         var snapshot = _capture.Capture(folderPath, itemId, action);
 
