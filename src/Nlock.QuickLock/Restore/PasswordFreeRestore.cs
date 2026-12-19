@@ -24,6 +24,7 @@ public sealed class PasswordFreeRestore
     public void RestoreSnapshot(RecoverySnapshot snapshot)
     {
         SnapshotIntegrity.Verify(snapshot);
+        SnapshotValidation.Validate(snapshot);
         if (!Directory.Exists(snapshot.Path) && !File.Exists(snapshot.Path))
         {
             throw new QuickLockException("Locked path is missing: " + snapshot.Path);
@@ -34,6 +35,7 @@ public sealed class PasswordFreeRestore
         _platform.Attributes.Restore(snapshot.Path, (FileAttributes)snapshot.OriginalAttributes);
         _platform.Explorer.NotifyChanged(snapshot.Path);
         snapshot.State = ItemState.Unlocked;
+        snapshot.LastError = null;
     }
 
     public RecoverySnapshot RestoreItem(string itemId)
@@ -44,19 +46,42 @@ public sealed class PasswordFreeRestore
         return snapshot;
     }
 
-    public IReadOnlyList<RecoverySnapshot> RestoreAllLocked()
+    /// <summary>
+    /// Restores every item that is not unlocked. One failure never stops the others.
+    /// </summary>
+    public RestoreReport RestoreAllLocked()
     {
+        var scan = _snapshots.Scan();
         var restored = new List<RecoverySnapshot>();
-        foreach (var snapshot in _snapshots.ReadAll())
+        var failed = new List<RestoreFailure>();
+        foreach (var bad in scan.Failures)
         {
-            if (snapshot.State is ItemState.Locked or ItemState.LockIntent or ItemState.UnlockIntent or ItemState.FailedNeedsRepair)
+            failed.Add(new RestoreFailure(null, bad.File, bad.Error));
+        }
+
+        foreach (var snapshot in scan.Items)
+        {
+            if (snapshot.State is not (ItemState.Locked or ItemState.LockIntent or ItemState.UnlockIntent or ItemState.FailedNeedsRepair))
+            {
+                continue;
+            }
+
+            try
             {
                 RestoreSnapshot(snapshot);
                 _snapshots.Write(snapshot);
                 restored.Add(snapshot);
             }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                failed.Add(new RestoreFailure(snapshot.ItemId, snapshot.Path, ex.Message));
+            }
         }
 
-        return restored;
+        return new RestoreReport(restored, failed);
     }
 }
+
+public sealed record RestoreFailure(string? ItemId, string Path, string Error);
+
+public sealed record RestoreReport(IReadOnlyList<RecoverySnapshot> Restored, IReadOnlyList<RestoreFailure> Failed);

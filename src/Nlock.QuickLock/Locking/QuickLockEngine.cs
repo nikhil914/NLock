@@ -56,27 +56,66 @@ public sealed class QuickLockEngine
             Apply(snapshot);
             snapshot.State = ItemState.Locked;
             _snapshots.Write(snapshot);
-            _journal.Upsert(snapshot);
-            return snapshot;
         }
         catch (Exception ex)
         {
-            snapshot.State = ItemState.FailedNeedsRepair;
-            _snapshots.Write(snapshot);
-            _journal.Upsert(snapshot);
+            MarkFailed(snapshot, ex);
             throw new QuickLockException("Quick Lock failed after snapshot. Recovery snapshot is on disk.", ex);
         }
+
+        TryUpsertJournal(snapshot);
+        return snapshot;
     }
 
     public void Unlock(RecoverySnapshot snapshot)
     {
         snapshot.State = ItemState.UnlockIntent;
         _snapshots.Write(snapshot);
-        _journal.Upsert(snapshot);
-        _restore.RestoreSnapshot(snapshot);
+        TryUpsertJournal(snapshot);
+        try
+        {
+            _restore.RestoreSnapshot(snapshot);
+        }
+        catch (Exception ex)
+        {
+            MarkFailed(snapshot, ex);
+            throw new QuickLockException("Unlock failed. The folder needs repair: " + ex.Message, ex);
+        }
+
         snapshot.State = ItemState.Unlocked;
         _snapshots.Write(snapshot);
-        _journal.Upsert(snapshot);
+        TryUpsertJournal(snapshot);
+    }
+
+    /// <summary>
+    /// Records the failure without hiding the original error if the recovery folder is unwritable too.
+    /// </summary>
+    private void MarkFailed(RecoverySnapshot snapshot, Exception error)
+    {
+        snapshot.State = ItemState.FailedNeedsRepair;
+        snapshot.LastError = error.Message;
+        try
+        {
+            _snapshots.Write(snapshot);
+        }
+        catch (Exception)
+        {
+            // The caller rethrows the original error.
+        }
+
+        TryUpsertJournal(snapshot);
+    }
+
+    private void TryUpsertJournal(RecoverySnapshot snapshot)
+    {
+        try
+        {
+            _journal.Upsert(snapshot);
+        }
+        catch (Exception)
+        {
+            // Recovery snapshots remain the password-free source of truth.
+        }
     }
 
     public void Apply(RecoverySnapshot snapshot)

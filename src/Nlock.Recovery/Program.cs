@@ -1,3 +1,6 @@
+using Nlock.Crypto.Dpapi;
+using Nlock.Journal.Operational;
+using Nlock.Journal.Schema;
 using Nlock.Journal.Snapshots;
 using Nlock.Platform;
 using Nlock.Platform.Paths;
@@ -20,7 +23,7 @@ public static class Program
         }
     }
 
-    public static int Run(string[] args)
+    public static int Run(string[] args, TextReader? input = null)
     {
         if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
         {
@@ -30,12 +33,26 @@ public static class Program
 
         var command = args[0];
         var recoveryFolder = GetOption(args, "--recovery-folder") ?? KnownFolders.DefaultRecoveryDirectory;
+        var dataFolder = GetOption(args, "--data-folder") ?? KnownFolders.DefaultDataDirectory;
+
+        if (command is "restore" && Environment.IsPrivilegedProcess)
+        {
+            Console.Error.WriteLine(
+                "Warning: running elevated. Restore only applies permissions from snapshots you trust.");
+        }
 
         return command switch
         {
             "list" => List(recoveryFolder),
-            "restore" => Restore(recoveryFolder, GetOption(args, "--item"), GetOption(args, "--path")),
-            "guide" => Guide(recoveryFolder, GetOption(args, "--path") ?? (args.Length > 1 ? args[1] : null)),
+            "restore" => Restore(
+                recoveryFolder,
+                dataFolder,
+                GetOption(args, "--item"),
+                GetOption(args, "--path"),
+                HasFlag(args, "--all"),
+                HasFlag(args, "--yes"),
+                input ?? Console.In),
+            "guide" => Guide(recoveryFolder, GetOption(args, "--path") ?? (args.Length > 1 && !args[1].StartsWith("--", StringComparison.Ordinal) ? args[1] : null)),
             "vault-open" => RefuseVault(),
             "reset-password" => RefuseVault(),
             _ => Unknown(command)
@@ -44,23 +61,42 @@ public static class Program
 
     private static int List(string recoveryFolder)
     {
-        var store = new SnapshotStore(recoveryFolder);
-        foreach (var snapshot in store.ReadAll())
+        var scan = new SnapshotStore(recoveryFolder).Scan();
+        foreach (var snapshot in scan.Items)
         {
             Console.WriteLine($"{snapshot.ItemId}\t{snapshot.State}\t{snapshot.Path}");
         }
 
-        return 0;
+        foreach (var bad in scan.Failures)
+        {
+            Console.WriteLine($"DAMAGED\t{bad.File}\t{bad.Error}");
+        }
+
+        return scan.Failures.Count == 0 ? 0 : 3;
     }
 
-    private static int Restore(string recoveryFolder, string? itemId, string? path)
+    private static int Restore(
+        string recoveryFolder,
+        string dataFolder,
+        string? itemId,
+        string? path,
+        bool all,
+        bool assumeYes,
+        TextReader input)
     {
         var store = new SnapshotStore(recoveryFolder);
         var restore = new PasswordFreeRestore(PlatformServices.CreateDefault(), store);
 
         if (!string.IsNullOrWhiteSpace(itemId))
         {
+            if (!SnapshotStore.IsValidItemId(itemId))
+            {
+                Console.Error.WriteLine("Item id must be 32 hexadecimal characters. Run 'list' to see ids.");
+                return 1;
+            }
+
             var snapshot = restore.RestoreItem(itemId);
+            TryUpdateJournal(dataFolder, [snapshot]);
             Console.WriteLine("Restored " + snapshot.Path + " (no master password required).");
             return 0;
         }
@@ -71,13 +107,75 @@ public static class Program
                 ?? throw new InvalidOperationException("No snapshot for " + path);
             restore.RestoreSnapshot(snapshot);
             store.Write(snapshot);
+            TryUpdateJournal(dataFolder, [snapshot]);
             Console.WriteLine("Restored " + snapshot.Path + " (no master password required).");
             return 0;
         }
 
-        var restored = restore.RestoreAllLocked();
-        Console.WriteLine($"Restored {restored.Count} item(s) without the master password.");
+        if (!all)
+        {
+            Console.Error.WriteLine("Choose what to restore: --item <id>, --path <folder>, or --all.");
+            return 1;
+        }
+
+        if (!assumeYes)
+        {
+            Console.Write("Restore every locked folder now? Type yes to continue: ");
+            var answer = input.ReadLine();
+            if (!string.Equals(answer?.Trim(), "yes", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("Nothing restored.");
+                return 1;
+            }
+        }
+
+        var report = restore.RestoreAllLocked();
+        TryUpdateJournal(dataFolder, report.Restored);
+        Console.WriteLine($"Restored {report.Restored.Count} item(s) without the master password.");
+        foreach (var failure in report.Failed)
+        {
+            Console.Error.WriteLine($"Failed: {failure.Path}: {failure.Error}");
+        }
+
+        if (report.Failed.Count > 0)
+        {
+            Console.Error.WriteLine("Run 'guide --path <folder>' for the manual steps.");
+            return 3;
+        }
+
         return 0;
+    }
+
+    /// <summary>
+    /// Keeps the app's journal in step so it doesn't treat a restored folder as still locked.
+    /// Best effort: the recovery snapshot already says Unlocked.
+    /// </summary>
+    private static void TryUpdateJournal(string dataFolder, IReadOnlyList<RecoverySnapshot> restored)
+    {
+        if (restored.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var journalFile = Path.Combine(dataFolder, "journal", "operational.bin");
+            var keyFile = Path.Combine(dataFolder, "keys", "quicklock-restore.key");
+            if (!File.Exists(journalFile) || !File.Exists(keyFile))
+            {
+                return;
+            }
+
+            var journal = new OperationalJournal(dataFolder, PortableSecretProtector.CreateDefault(dataFolder));
+            foreach (var snapshot in restored)
+            {
+                journal.Upsert(snapshot);
+            }
+        }
+        catch (Exception)
+        {
+            // A different user, a missing key or a damaged journal: the snapshot remains authoritative.
+        }
     }
 
     private static int Guide(string recoveryFolder, string? path)
@@ -118,11 +216,14 @@ public static class Program
         return null;
     }
 
+    private static bool HasFlag(string[] args, string name) =>
+        args.Any(a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
+
     private static void PrintHelp()
     {
         Console.WriteLine("Nlock.Recovery — offline Quick Lock restore. No master password.");
         Console.WriteLine("  list    [--recovery-folder <dir>]");
-        Console.WriteLine("  restore [--recovery-folder <dir>] [--item <id>] [--path <folder>]");
+        Console.WriteLine("  restore [--recovery-folder <dir>] [--data-folder <dir>] (--item <id> | --path <folder> | --all [--yes])");
         Console.WriteLine("  guide   [--recovery-folder <dir>] [--path <folder>]");
     }
 }

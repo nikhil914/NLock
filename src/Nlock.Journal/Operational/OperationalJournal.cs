@@ -61,13 +61,7 @@ public sealed class OperationalJournal
             var key = LoadRestoreKeyUnlocked();
             var sealedBytes = DurableFile.ReadAllBytes(_journalPath);
             var json = AesGcmBox.Open(key, sealedBytes, "nlock-journal-v1"u8);
-            var document = JsonSerializer.Deserialize<JournalDocument>(json, JsonOptions) ?? new JournalDocument();
-            foreach (var item in document.Items)
-            {
-                SnapshotIntegrity.Verify(item);
-            }
-
-            return document;
+            return VerifiedDocument(json);
         }
     }
 
@@ -77,14 +71,10 @@ public sealed class OperationalJournal
         {
             foreach (var item in document.Items)
             {
-                item.UpdatedUtc = DateTimeOffset.UtcNow;
                 SnapshotIntegrity.Seal(item);
             }
 
-            var key = LoadRestoreKeyUnlocked();
-            var json = JsonSerializer.SerializeToUtf8Bytes(document, JsonOptions);
-            var sealedBytes = AesGcmBox.Seal(key, json, "nlock-journal-v1"u8);
-            DurableFile.WriteAllBytes(_journalPath, sealedBytes);
+            SaveUnlocked(document);
         }
     }
 
@@ -93,6 +83,7 @@ public sealed class OperationalJournal
         lock (_gate)
         {
             var document = LoadUnlocked();
+            SnapshotIntegrity.Seal(snapshot);
             var index = document.Items.FindIndex(i => i.ItemId == snapshot.ItemId);
             if (index >= 0)
             {
@@ -117,27 +108,37 @@ public sealed class OperationalJournal
         var key = LoadRestoreKeyUnlocked();
         var sealedBytes = DurableFile.ReadAllBytes(_journalPath);
         var json = AesGcmBox.Open(key, sealedBytes, "nlock-journal-v1"u8);
-        var document = JsonSerializer.Deserialize<JournalDocument>(json, JsonOptions) ?? new JournalDocument();
-        foreach (var item in document.Items)
-        {
-            SnapshotIntegrity.Verify(item);
-        }
-
-        return document;
+        return VerifiedDocument(json);
     }
 
+    // Items keep their own timestamps and sequence numbers; only the changed item is resealed by Upsert.
     private void SaveUnlocked(JournalDocument document)
     {
-        foreach (var item in document.Items)
-        {
-            item.UpdatedUtc = DateTimeOffset.UtcNow;
-            SnapshotIntegrity.Seal(item);
-        }
-
         var key = LoadRestoreKeyUnlocked();
         var json = JsonSerializer.SerializeToUtf8Bytes(document, JsonOptions);
         var sealedBytes = AesGcmBox.Seal(key, json, "nlock-journal-v1"u8);
         DurableFile.WriteAllBytes(_journalPath, sealedBytes);
+    }
+
+    private static JournalDocument VerifiedDocument(byte[] json)
+    {
+        var document = JsonSerializer.Deserialize<JournalDocument>(json, JsonOptions) ?? new JournalDocument();
+        var valid = new List<RecoverySnapshot>(document.Items.Count);
+        var rejected = 0;
+        foreach (var item in document.Items)
+        {
+            try
+            {
+                SnapshotIntegrity.Verify(item);
+                valid.Add(item);
+            }
+            catch (InvalidDataException)
+            {
+                rejected++;
+            }
+        }
+
+        return new JournalDocument { Version = document.Version, Items = valid, RejectedCount = rejected };
     }
 
     private byte[] LoadRestoreKeyUnlocked()

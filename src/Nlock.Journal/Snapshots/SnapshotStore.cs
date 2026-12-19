@@ -34,11 +34,23 @@ public sealed class SnapshotStore
 
     public string IcaclsDirectory => _icaclsDirectory;
 
-    public string SnapshotPath(string itemId) => Path.Combine(_snapshotsDirectory, itemId + ".json");
+    public static bool IsValidItemId(string? itemId) =>
+        itemId is { Length: 32 } && itemId.All(Uri.IsHexDigit);
+
+    public string SnapshotPath(string itemId)
+    {
+        if (!IsValidItemId(itemId))
+        {
+            throw new ArgumentException("Item id must be 32 hexadecimal characters.", nameof(itemId));
+        }
+
+        return Path.Combine(_snapshotsDirectory, itemId + ".json");
+    }
 
     public void Write(RecoverySnapshot snapshot)
     {
         snapshot.UpdatedUtc = DateTimeOffset.UtcNow;
+        snapshot.Sequence++;
         SnapshotIntegrity.Seal(snapshot);
         DurableFile.WriteAllText(SnapshotPath(snapshot.ItemId), JsonSerializer.Serialize(snapshot, JsonOptions));
     }
@@ -57,32 +69,76 @@ public sealed class SnapshotStore
     public RecoverySnapshot ReadFile(string path)
     {
         var json = DurableFile.ReadAllText(path);
-        var snapshot = JsonSerializer.Deserialize<RecoverySnapshot>(json, JsonOptions)
-            ?? throw new InvalidDataException("Snapshot JSON is empty.");
+        RecoverySnapshot? snapshot;
+        try
+        {
+            snapshot = JsonSerializer.Deserialize<RecoverySnapshot>(json, JsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("Snapshot JSON is damaged: " + ex.Message, ex);
+        }
+
+        if (snapshot is null)
+        {
+            throw new InvalidDataException("Snapshot JSON is empty.");
+        }
+
         SnapshotIntegrity.Verify(snapshot);
         return snapshot;
     }
 
-    public IReadOnlyList<RecoverySnapshot> ReadAll()
+    /// <summary>
+    /// Every readable snapshot. Damaged files are skipped; use <see cref="Scan"/> to see them.
+    /// </summary>
+    public IReadOnlyList<RecoverySnapshot> ReadAll() => Scan().Items;
+
+    public SnapshotScan Scan()
     {
+        var items = new List<RecoverySnapshot>();
+        var failures = new List<SnapshotFailure>();
         if (!Directory.Exists(_snapshotsDirectory))
         {
-            return [];
+            return new SnapshotScan(items, failures);
         }
 
-        var list = new List<RecoverySnapshot>();
-        foreach (var file in Directory.EnumerateFiles(_snapshotsDirectory, "*.json"))
+        IEnumerable<string> files;
+        try
         {
-            list.Add(ReadFile(file));
+            files = Directory.EnumerateFiles(_snapshotsDirectory, "*.json").ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failures.Add(new SnapshotFailure(_snapshotsDirectory, ex.Message));
+            return new SnapshotScan(items, failures);
         }
 
-        return list;
+        foreach (var file in files)
+        {
+            try
+            {
+                items.Add(ReadFile(file));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException)
+            {
+                failures.Add(new SnapshotFailure(file, ex.Message));
+            }
+        }
+
+        return new SnapshotScan(items, failures);
     }
 
     public RecoverySnapshot? FindByPath(string path)
     {
         var full = Path.GetFullPath(path);
-        return ReadAll().FirstOrDefault(s =>
-            string.Equals(Path.GetFullPath(s.Path), full, StringComparison.OrdinalIgnoreCase));
+        return ReadAll()
+            .Where(s => string.Equals(Path.GetFullPath(s.Path), full, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(s => s.State is not ItemState.Unlocked)
+            .ThenByDescending(s => s.UpdatedUtc)
+            .FirstOrDefault();
     }
 }
+
+public sealed record SnapshotFailure(string File, string Error);
+
+public sealed record SnapshotScan(IReadOnlyList<RecoverySnapshot> Items, IReadOnlyList<SnapshotFailure> Failures);

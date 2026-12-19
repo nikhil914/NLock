@@ -247,14 +247,73 @@ public sealed class NlockEngine : IDisposable
 
     public IReadOnlyList<RecoverySnapshot> ListItems()
     {
+        IReadOnlyList<RecoverySnapshot> journalItems = [];
         try
         {
-            return _journal.Exists ? _journal.Load().Items : _snapshots.ReadAll();
+            if (_journal.Exists)
+            {
+                journalItems = _journal.Load().Items;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException or InvalidDataException)
+        {
+            // Journal unreadable: recovery-folder snapshots remain the source of truth.
+        }
+
+        return SnapshotMerge.Merge(_snapshots.ReadAll(), journalItems);
+    }
+
+    /// <summary>
+    /// Gives a folder stuck in FailedNeedsRepair its original access back. Lock it again afterwards if wanted.
+    /// </summary>
+    public RecoverySnapshot Repair(string itemId)
+    {
+        var snapshot = ListItems().FirstOrDefault(s => s.ItemId == itemId)
+            ?? throw new InvalidOperationException("No lock record " + itemId);
+        if (snapshot.State is ItemState.Unlocked or ItemState.Orphaned)
+        {
+            throw new InvalidOperationException($"Item is {snapshot.State}; nothing to repair.");
+        }
+
+        _quickLock.Unlock(snapshot);
+        return snapshot;
+    }
+
+    /// <summary>
+    /// Points an orphaned record at the folder's new location.
+    /// </summary>
+    public RecoverySnapshot Relink(string itemId, string newPath)
+    {
+        var snapshot = ListItems().FirstOrDefault(s => s.ItemId == itemId)
+            ?? throw new InvalidOperationException("No lock record " + itemId);
+        if (snapshot.State != ItemState.Orphaned)
+        {
+            throw new InvalidOperationException("Only orphaned items can be relinked.");
+        }
+
+        var full = Path.GetFullPath(newPath);
+        if (!Directory.Exists(full))
+        {
+            throw new InvalidOperationException("Folder does not exist: " + full);
+        }
+
+        var moved = snapshot.WithPath(full);
+        var locked = moved.Action is QuickLockAction.Hide
+            ? _platform.Attributes.Get(full).HasFlag(FileAttributes.Hidden)
+            : _platform.Access.LooksLocked(full);
+        moved.State = locked ? ItemState.Locked : ItemState.Unlocked;
+        moved.LastError = null;
+        _snapshots.Write(moved);
+        try
+        {
+            _journal.Upsert(moved);
         }
         catch (Exception)
         {
-            return _snapshots.ReadAll();
+            // Recovery snapshots remain the password-free source of truth.
         }
+
+        return moved;
     }
 
     public void Dispose()
