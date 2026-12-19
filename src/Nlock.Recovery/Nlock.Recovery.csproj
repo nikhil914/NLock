@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Nlock.Recovery</AssemblyName>
+    <RootNamespace>Nlock.Recovery</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Nlock.Journal\Nlock.Journal.csproj" />
+    <ProjectReference Include="..\Nlock.QuickLock\Nlock.QuickLock.csproj" />
+    <ProjectReference Include="..\Nlock.Vault\Nlock.Vault.csproj" />
+    <ProjectReference Include="..\Nlock.Crypto\Nlock.Crypto.csproj" />
+    <ProjectReference Include="..\Nlock.Platform\Nlock.Platform.csproj" />
+  </ItemGroup>
+</Project>
