@@ -1,6 +1,6 @@
 # Nlock
 
-Windows 10/11 folder locker and hider. This repository currently contains the **core locking and recovery engine**. The WPF UI is not in this step.
+Windows 10/11 folder locker and hider. This repository contains the core locking and recovery engine plus the WPF Fluent UI.
 
 ## What this build includes
 
@@ -11,13 +11,21 @@ Windows 10/11 folder locker and hider. This repository currently contains the **
 - `Nlock.Recovery` restore path (no master password)
 - Argon2id master-password wrap and recovery-key wrap
 - Deep Lock vault stub (refuses vaulting until Phase 3)
+- WPF dashboard: folder list, drag-and-drop, search, Lock All, Settings, dark/light theme
+- 3-step onboarding: master password, recovery key file and code, first folder lock
 
 ## Build and test
 
-Requires the .NET 10 SDK.
+Requires the .NET 10 SDK. The WPF app targets `net10.0-windows` and runs on Windows 10/11.
 
 ```bash
 dotnet test Nlock.sln
+```
+
+On Windows:
+
+```bash
+dotnet run --project src/Nlock.App/Nlock.App.csproj
 ```
 
 Core libraries target `net10.0` so the engine can be tested on Linux. The shipping product remains a Windows 10/11 app. On Linux, tests use a portable host (Unix mode bits instead of NTFS DACLs, in-memory Hidden|System overlay, software wrap instead of DPAPI).

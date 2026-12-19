@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>Nlock</AssemblyName>
+    <RootNamespace>Nlock.App</RootNamespace>
+    <ApplicationTitle>Nlock</ApplicationTitle>
+    <Product>Nlock</Product>
+    <Description>Windows folder locker and hider</Description>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WPF-UI" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Nlock.Core\Nlock.Core.csproj" />
+    <ProjectReference Include="..\Nlock.Platform\Nlock.Platform.csproj" />
+  </ItemGroup>
+</Project>

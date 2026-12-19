@@ -21,15 +21,15 @@ namespace Nlock.Core;
 
 public sealed class NlockEngine : IDisposable
 {
-    private readonly NlockPaths _paths;
+    private NlockPaths _paths;
     private readonly PlatformServices _platform;
     private readonly RecoveryGate _gate;
     private readonly AuthService _auth;
-    private readonly PathPolicy _policy;
-    private readonly SnapshotStore _snapshots;
+    private PathPolicy _policy = null!;
+    private SnapshotStore _snapshots = null!;
     private readonly OperationalJournal _journal;
-    private readonly QuickLockEngine _quickLock;
-    private readonly CrashSelfHeal _selfHeal;
+    private QuickLockEngine _quickLock = null!;
+    private CrashSelfHeal _selfHeal = null!;
     private readonly VaultEngine _vault;
     private readonly KdfParameters _kdf;
     private byte[]? _pendingRecoveryKey;
@@ -50,16 +50,21 @@ public sealed class NlockEngine : IDisposable
         var secretProtector = protector ?? PortableSecretProtector.CreateDefault(paths.DataDirectory);
         _gate = new RecoveryGate(paths.ConfigPath);
         _auth = new AuthService(_gate);
-        _policy = new PathPolicy(_platform, paths);
-        _snapshots = new SnapshotStore(paths.RecoveryFolder);
-        _journal = new OperationalJournal(paths.DataDirectory, secretProtector);
-        _quickLock = new QuickLockEngine(_platform, _snapshots, _journal);
         _vault = new VaultEngine();
-        _selfHeal = new CrashSelfHeal(_platform, _journal, _snapshots, _quickLock, _vault, paths.DataDirectory);
+        _journal = new OperationalJournal(paths.DataDirectory, secretProtector);
+        BindRecoveryFolder(paths.RecoveryFolder);
         _journal.GetOrCreateRestoreKey();
+
+        var savedFolder = _gate.Load().RecoveryFolder;
+        if (!string.IsNullOrWhiteSpace(savedFolder))
+        {
+            BindRecoveryFolder(savedFolder);
+        }
     }
 
     public bool GateOpen => _gate.Load().GateOpen;
+
+    public EngineConfig LoadConfig() => _gate.Load();
 
     public SnapshotStore Snapshots => _snapshots;
 
@@ -91,6 +96,7 @@ public sealed class NlockEngine : IDisposable
                 RecoveryCodeConfirmed = false
             };
             _gate.Save(config);
+            BindRecoveryFolder(folder);
 
             var keyPath = Path.GetFullPath(recoveryKeyFilePath);
             DurableFile.WriteAllText(keyPath, RecoveryKeyFile.WriteUnprotected(recoveryKey));
@@ -233,6 +239,16 @@ public sealed class NlockEngine : IDisposable
     {
         SecretBuffer.Zero(_pendingRecoveryKey);
         _pendingRecoveryKey = null;
+    }
+
+    private void BindRecoveryFolder(string recoveryFolder)
+    {
+        _paths = new NlockPaths(_paths.DataDirectory, recoveryFolder);
+        Directory.CreateDirectory(_paths.RecoveryFolder);
+        _policy = new PathPolicy(_platform, _paths);
+        _snapshots = new SnapshotStore(_paths.RecoveryFolder);
+        _quickLock = new QuickLockEngine(_platform, _snapshots, _journal);
+        _selfHeal = new CrashSelfHeal(_platform, _journal, _snapshots, _quickLock, _vault, _paths.DataDirectory);
     }
 
     private void UnlockCore(string folderPath)
