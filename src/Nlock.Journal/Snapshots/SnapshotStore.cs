@@ -47,12 +47,29 @@ public sealed class SnapshotStore
         return Path.Combine(_snapshotsDirectory, itemId + ".json");
     }
 
+    /// <summary>
+    /// Child ACLs live in their own file, written once when the item is created, so state
+    /// changes rewrite only the small main file.
+    /// </summary>
+    public string ChildrenPath(string itemId) =>
+        Path.Combine(_snapshotsDirectory, itemId + ChildrenSuffix);
+
+    private const string ChildrenSuffix = ".children.json";
+
     public void Write(RecoverySnapshot snapshot)
     {
         snapshot.UpdatedUtc = DateTimeOffset.UtcNow;
         snapshot.Sequence++;
         SnapshotIntegrity.Seal(snapshot);
-        DurableFile.WriteAllText(SnapshotPath(snapshot.ItemId), JsonSerializer.Serialize(snapshot, JsonOptions));
+        var mainPath = SnapshotPath(snapshot.ItemId);
+        var childrenPath = ChildrenPath(snapshot.ItemId);
+        if (snapshot.Children.Count > 0 && !File.Exists(childrenPath))
+        {
+            DurableFile.WriteAllText(childrenPath, JsonSerializer.Serialize(snapshot.Children, JsonOptions));
+        }
+
+        var main = snapshot.Children.Count > 0 ? snapshot.WithChildren([]) : snapshot;
+        DurableFile.WriteAllText(mainPath, JsonSerializer.Serialize(main, JsonOptions));
     }
 
     public RecoverySnapshot Read(string itemId)
@@ -84,6 +101,23 @@ public sealed class SnapshotStore
             throw new InvalidDataException("Snapshot JSON is empty.");
         }
 
+        var childrenPath = Path.Combine(
+            Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + ChildrenSuffix);
+        if (snapshot.Children.Count == 0 && File.Exists(childrenPath))
+        {
+            List<ChildSnapshot>? children;
+            try
+            {
+                children = JsonSerializer.Deserialize<List<ChildSnapshot>>(DurableFile.ReadAllText(childrenPath), JsonOptions);
+            }
+            catch (JsonException ex)
+            {
+                throw new InvalidDataException("Snapshot children file is damaged: " + ex.Message, ex);
+            }
+
+            snapshot = snapshot.WithChildren(children ?? []);
+        }
+
         SnapshotIntegrity.Verify(snapshot);
         return snapshot;
     }
@@ -105,7 +139,9 @@ public sealed class SnapshotStore
         IEnumerable<string> files;
         try
         {
-            files = Directory.EnumerateFiles(_snapshotsDirectory, "*.json").ToList();
+            files = Directory.EnumerateFiles(_snapshotsDirectory, "*.json")
+                .Where(f => !f.EndsWith(ChildrenSuffix, StringComparison.OrdinalIgnoreCase))
+                .ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

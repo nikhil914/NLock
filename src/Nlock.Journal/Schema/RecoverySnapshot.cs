@@ -28,7 +28,12 @@ public sealed class RecoverySnapshot
 
     public string IntegrityHash { get; set; } = string.Empty;
 
-    public RecoverySnapshot WithPath(string path) => new()
+    public RecoverySnapshot WithPath(string path) => Copy(path, Children);
+
+    /// <summary>Same item with a different child list; the integrity hash is carried over unchanged.</summary>
+    public RecoverySnapshot WithChildren(List<ChildSnapshot> children) => Copy(Path, children);
+
+    private RecoverySnapshot Copy(string path, List<ChildSnapshot> children) => new()
     {
         Version = Version,
         ItemId = ItemId,
@@ -41,7 +46,7 @@ public sealed class RecoverySnapshot
         OwnerSid = OwnerSid,
         VolumeSerial = VolumeSerial,
         FileId = FileId,
-        Children = Children,
+        Children = children,
         CreatedUtc = CreatedUtc,
         UpdatedUtc = UpdatedUtc,
         Sequence = Sequence,

@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 
 namespace Nlock.Platform.Io;
@@ -12,15 +14,23 @@ public static class DurableFile
             Directory.CreateDirectory(directory);
         }
 
-        var temp = path + ".tmp";
-        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        // Unique per write, so two writers never share a temp file.
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
         {
-            stream.Write(bytes, 0, bytes.Length);
-            stream.Flush(flushToDisk: true);
-        }
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(flushToDisk: true);
+            }
 
-        File.Move(temp, path, overwrite: true);
-        FlushDirectory(directory);
+            Replace(temp, path);
+        }
+        catch
+        {
+            TryDelete(temp);
+            throw;
+        }
     }
 
     public static void WriteAllText(string path, string text) =>
@@ -30,24 +40,44 @@ public static class DurableFile
 
     public static string ReadAllText(string path) => File.ReadAllText(path);
 
-    private static void FlushDirectory(string? directory)
+    private static void Replace(string temp, string path)
     {
-        if (string.IsNullOrEmpty(directory) || !OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
         {
+            ReplaceWindows(temp, path);
             return;
         }
 
+        File.Move(temp, path, overwrite: true);
+    }
+
+    /// <summary>
+    /// MOVEFILE_WRITE_THROUGH returns only after the rename is on disk.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static void ReplaceWindows(string temp, string path)
+    {
+        if (!MoveFileEx(temp, path, MoveFileReplaceExisting | MoveFileWriteThrough))
+        {
+            throw new IOException($"Could not replace '{path}'.", Marshal.GetHRForLastWin32Error());
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
         try
         {
-            using var stream = new FileStream(directory, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            stream.Flush(flushToDisk: true);
+            File.Delete(path);
         }
-        catch (IOException)
-        {
-            // Directory flush is best-effort; the file itself was already flushed.
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
         }
     }
+
+    private const uint MoveFileReplaceExisting = 0x1;
+    private const uint MoveFileWriteThrough = 0x8;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "MoveFileExW")]
+    [SupportedOSPlatform("windows")]
+    private static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, uint dwFlags);
 }
