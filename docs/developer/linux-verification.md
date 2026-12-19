@@ -25,3 +25,12 @@ This engine and WPF UI were implemented against the approved Windows design and 
 - DPAPI `ProtectedData` CurrentUser scope
 - `icacls /save` and `/restore`
 - Volume NTFS/ReFS detection, file ids, long-path `\\?\` I/O
+
+## Windows-only tests
+
+Run `dotnet test Nlock.sln` on Windows 10 22H2 and Windows 11 before a release. These skip on Linux:
+
+- `LockTreeTests.WindowsOnly_ExactLockDaclOnRootAndChildren_AndOriginalComesBack`
+- `LockTreeTests.WindowsOnly_IcaclsBackupFinishesOnALargeTree` (5,000 files)
+- `QuickLockEngineTests.WindowsOnly_NativeAclAndAttributes`
+- `DpapiTests.WindowsOnly_DpapiRoundTrip`

@@ -4,6 +4,8 @@ namespace Nlock.Platform.Access;
 /// Exact Quick Lock DACL from the approved design §8.2.1.
 /// Everyone Deny on data rights only (not READ_CONTROL, WRITE_DAC, WRITE_OWNER),
 /// SYSTEM Allow Full, Administrators Allow Full. Inheritance disabled.
+/// Everyone includes SYSTEM, so backup, Windows Search and sync clients can't read a
+/// locked folder either. The owner keeps WRITE_DAC, which is how unlock and recovery work.
 /// </summary>
 public static class LockDacl
 {
@@ -16,13 +18,13 @@ public static class LockDacl
     /// FILE_WRITE_EA | FILE_TRAVERSE | FILE_DELETE_CHILD | FILE_READ_ATTRIBUTES |
     /// FILE_WRITE_ATTRIBUTES | DELETE.
     /// </summary>
-    public const int DenyDataRightsMask = 0x000101BF;
+    public const int DenyDataRightsMask = 0x000101FF;
 
     public const string DirectorySddl =
-        "D:P(D;OICI;0x101bf;;;WD)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+        "D:P(D;OICI;0x101ff;;;WD)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
     public const string FileSddl =
-        "D:P(D;;0x101bf;;;WD)(A;;FA;;;SY)(A;;FA;;;BA)";
+        "D:P(D;;0x101ff;;;WD)(A;;FA;;;SY)(A;;FA;;;BA)";
 
     public static string For(bool isDirectory) => isDirectory ? DirectorySddl : FileSddl;
 }

@@ -16,23 +16,12 @@ public sealed class WindowsAccessControlStore : IAccessControlStore
         var full = LongPath.Normalize(path);
         var isDirectory = Directory.Exists(LongPath.WithoutPrefix(full)) || Directory.Exists(path);
         var attributes = (int)File.GetAttributes(full);
-
-        if (isDirectory)
-        {
-            var info = new DirectoryInfo(full);
-            var security = info.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
-            var sddl = security.GetSecurityDescriptorSddlForm(AccessControlSections.Access | AccessControlSections.Owner);
-            var owner = security.GetOwner(typeof(SecurityIdentifier))?.Value ?? string.Empty;
-            return new AccessSnapshot(LongPath.WithoutPrefix(full), true, sddl, owner, attributes);
-        }
-        else
-        {
-            var info = new FileInfo(full);
-            var security = info.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
-            var sddl = security.GetSecurityDescriptorSddlForm(AccessControlSections.Access | AccessControlSections.Owner);
-            var owner = security.GetOwner(typeof(SecurityIdentifier))?.Value ?? string.Empty;
-            return new AccessSnapshot(LongPath.WithoutPrefix(full), false, sddl, owner, attributes);
-        }
+        FileSystemSecurity security = isDirectory
+            ? new DirectoryInfo(full).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner)
+            : new FileInfo(full).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
+        var sddl = security.GetSecurityDescriptorSddlForm(AccessControlSections.Access | AccessControlSections.Owner);
+        var owner = security.GetOwner(typeof(SecurityIdentifier))?.Value ?? string.Empty;
+        return new AccessSnapshot(LongPath.WithoutPrefix(full), isDirectory, sddl, owner, attributes);
     }
 
     public IReadOnlyList<AccessSnapshot> CaptureTree(string rootPath)
@@ -40,9 +29,9 @@ public sealed class WindowsAccessControlStore : IAccessControlStore
         EnsureWindows();
         var root = LongPath.WithoutPrefix(LongPath.Normalize(rootPath));
         var list = new List<AccessSnapshot> { Capture(root) };
-        foreach (var child in EnumerateNoFollow(root))
+        foreach (var child in TreeWalker.List(root))
         {
-            list.Add(Capture(child));
+            list.Add(Capture(child.Path));
         }
 
         return list;
@@ -55,17 +44,20 @@ public sealed class WindowsAccessControlStore : IAccessControlStore
         var sddl = LockDacl.For(isDirectory);
         if (isDirectory)
         {
-            var info = new DirectoryInfo(full);
             var security = new DirectorySecurity();
             security.SetSecurityDescriptorSddlForm(sddl, AccessControlSections.Access);
-            info.SetAccessControl(security);
+            new DirectoryInfo(full).SetAccessControl(security);
         }
         else
         {
-            var info = new FileInfo(full);
             var security = new FileSecurity();
             security.SetSecurityDescriptorSddlForm(sddl, AccessControlSections.Access);
-            info.SetAccessControl(security);
+            new FileInfo(full).SetAccessControl(security);
+        }
+
+        if (!HasLockDacl(full, isDirectory))
+        {
+            throw new IOException("Lock did not stick on " + LongPath.WithoutPrefix(full));
         }
     }
 
@@ -73,45 +65,77 @@ public sealed class WindowsAccessControlStore : IAccessControlStore
     {
         EnsureWindows();
         var root = LongPath.WithoutPrefix(LongPath.Normalize(rootPath));
-        // Children first: after the root deny ACE, the unelevated owner cannot list the folder.
-        foreach (var child in EnumerateNoFollow(root))
+
+        // Listed before any change: once a folder denies listing, its contents can't be enumerated.
+        var entries = TreeWalker.List(root);
+        foreach (var entry in TreeWalker.DeepestFirst(entries))
         {
-            ApplyLockDacl(child, Directory.Exists(child));
+            ApplyLockDacl(entry.Path, entry.IsDirectory);
         }
 
         ApplyLockDacl(root, isDirectory: true);
     }
 
+    /// <summary>
+    /// Puts the saved DACL back. The owner is written only when it changed, and a refused
+    /// owner change (an unelevated user can't hand ownership to Administrators or another
+    /// account) does not stop the DACL restore.
+    /// </summary>
     public void Restore(AccessSnapshot snapshot)
     {
         EnsureWindows();
         var full = LongPath.Normalize(snapshot.Path);
-        if (snapshot.IsDirectory)
+        FileSystemSecurity security = snapshot.IsDirectory ? new DirectorySecurity() : new FileSecurity();
+        security.SetSecurityDescriptorSddlForm(snapshot.Sddl, AccessControlSections.Access);
+        SetAccess(full, snapshot.IsDirectory, security);
+
+        if (string.IsNullOrEmpty(snapshot.OwnerSid))
         {
-            var info = new DirectoryInfo(full);
-            var security = new DirectorySecurity();
-            security.SetSecurityDescriptorSddlForm(snapshot.Sddl, AccessControlSections.Access | AccessControlSections.Owner);
-            info.SetAccessControl(security);
+            return;
         }
-        else
+
+        var current = ReadOwner(full, snapshot.IsDirectory);
+        if (string.Equals(current, snapshot.OwnerSid, StringComparison.OrdinalIgnoreCase))
         {
-            var info = new FileInfo(full);
-            var security = new FileSecurity();
-            security.SetSecurityDescriptorSddlForm(snapshot.Sddl, AccessControlSections.Access | AccessControlSections.Owner);
-            info.SetAccessControl(security);
+            return;
+        }
+
+        try
+        {
+            FileSystemSecurity ownerOnly = snapshot.IsDirectory ? new DirectorySecurity() : new FileSecurity();
+            ownerOnly.SetOwner(new SecurityIdentifier(snapshot.OwnerSid));
+            SetAccess(full, snapshot.IsDirectory, ownerOnly);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or PrivilegeNotHeldException)
+        {
+            // Access is back; ownership stays with the current owner.
         }
     }
 
     public void RestoreTree(IReadOnlyList<AccessSnapshot> snapshots)
     {
         EnsureWindows();
+        var failures = new List<(string, string)>();
+
         // Root first so WRITE_DAC on the owner can reopen traversal, then children.
         foreach (var snapshot in snapshots.OrderBy(s => s.Path.Count(c => c == Path.DirectorySeparatorChar || c == '\\')))
         {
-            if (File.Exists(snapshot.Path) || Directory.Exists(snapshot.Path))
+            try
             {
-                Restore(snapshot);
+                if (File.Exists(snapshot.Path) || Directory.Exists(snapshot.Path))
+                {
+                    Restore(snapshot);
+                }
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+            {
+                failures.Add((snapshot.Path, ex.Message));
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new AccessRestoreException(failures);
         }
     }
 
@@ -131,43 +155,33 @@ public sealed class WindowsAccessControlStore : IAccessControlStore
         }
     }
 
-    private static IEnumerable<string> EnumerateNoFollow(string root)
+    private static bool HasLockDacl(string full, bool isDirectory)
     {
-        var pending = new Stack<string>();
-        pending.Push(root);
-        while (pending.Count > 0)
-        {
-            var current = pending.Pop();
-            IEnumerable<string> entries;
-            try
-            {
-                entries = Directory.EnumerateFileSystemEntries(current);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                continue;
-            }
-
-            foreach (var entry in entries)
-            {
-                yield return entry;
-                if (Directory.Exists(entry) && !IsReparsePoint(entry))
-                {
-                    pending.Push(entry);
-                }
-            }
-        }
+        FileSystemSecurity security = isDirectory
+            ? new DirectoryInfo(full).GetAccessControl(AccessControlSections.Access)
+            : new FileInfo(full).GetAccessControl(AccessControlSections.Access);
+        return security.AreAccessRulesProtected
+            && security.GetSecurityDescriptorSddlForm(AccessControlSections.Access)
+                .Contains("(D;", StringComparison.Ordinal);
     }
 
-    private static bool IsReparsePoint(string path)
+    private static string ReadOwner(string full, bool isDirectory)
     {
-        try
+        FileSystemSecurity security = isDirectory
+            ? new DirectoryInfo(full).GetAccessControl(AccessControlSections.Owner)
+            : new FileInfo(full).GetAccessControl(AccessControlSections.Owner);
+        return security.GetOwner(typeof(SecurityIdentifier))?.Value ?? string.Empty;
+    }
+
+    private static void SetAccess(string full, bool isDirectory, FileSystemSecurity security)
+    {
+        if (isDirectory)
         {
-            return File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+            new DirectoryInfo(full).SetAccessControl((DirectorySecurity)security);
         }
-        catch (IOException)
+        else
         {
-            return true;
+            new FileInfo(full).SetAccessControl((FileSecurity)security);
         }
     }
 

@@ -26,9 +26,9 @@ public sealed class PortableAccessControlStore : IAccessControlStore
     {
         var root = LongPath.Normalize(rootPath);
         var list = new List<AccessSnapshot> { Capture(root) };
-        foreach (var child in EnumerateNoFollow(root))
+        foreach (var child in TreeWalker.List(root))
         {
-            list.Add(Capture(child));
+            list.Add(Capture(child.Path));
         }
 
         return list;
@@ -36,15 +36,21 @@ public sealed class PortableAccessControlStore : IAccessControlStore
 
     public void ApplyLockDacl(string path, bool isDirectory)
     {
-        WriteMode(LongPath.Normalize(path), UnixFileMode.None);
+        var full = LongPath.Normalize(path);
+        WriteMode(full, UnixFileMode.None);
+        if (ReadMode(full) != UnixFileMode.None)
+        {
+            throw new IOException("Lock did not stick on " + full);
+        }
     }
 
     public void ApplyLockDaclTree(string rootPath)
     {
         var root = LongPath.Normalize(rootPath);
-        foreach (var child in EnumerateNoFollow(root))
+        var entries = TreeWalker.List(root);
+        foreach (var entry in TreeWalker.DeepestFirst(entries))
         {
-            ApplyLockDacl(child, Directory.Exists(child));
+            ApplyLockDacl(entry.Path, entry.IsDirectory);
         }
 
         ApplyLockDacl(root, isDirectory: true);
@@ -58,12 +64,25 @@ public sealed class PortableAccessControlStore : IAccessControlStore
 
     public void RestoreTree(IReadOnlyList<AccessSnapshot> snapshots)
     {
+        var failures = new List<(string, string)>();
         foreach (var snapshot in snapshots.OrderBy(s => s.Path.Count(c => c == Path.DirectorySeparatorChar)))
         {
-            if (File.Exists(snapshot.Path) || Directory.Exists(snapshot.Path))
+            try
             {
-                Restore(snapshot);
+                if (File.Exists(snapshot.Path) || Directory.Exists(snapshot.Path))
+                {
+                    Restore(snapshot);
+                }
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                failures.Add((snapshot.Path, ex.Message));
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new AccessRestoreException(failures);
         }
     }
 
@@ -110,52 +129,5 @@ public sealed class PortableAccessControlStore : IAccessControlStore
 
         var value = Convert.ToInt32(sddl["unix:".Length..], 10);
         return (UnixFileMode)value;
-    }
-
-    private static IEnumerable<string> EnumerateNoFollow(string root)
-    {
-        var pending = new Stack<string>();
-        pending.Push(root);
-        while (pending.Count > 0)
-        {
-            var current = pending.Pop();
-            IEnumerable<string> entries;
-            try
-            {
-                entries = Directory.EnumerateFileSystemEntries(current);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                continue;
-            }
-
-            foreach (var entry in entries)
-            {
-                var attr = File.GetAttributes(entry);
-                if (attr.HasFlag(FileAttributes.ReparsePoint) || attr.HasFlag(FileAttributes.Directory) && IsSymlink(entry))
-                {
-                    yield return entry;
-                    continue;
-                }
-
-                yield return entry;
-                if (attr.HasFlag(FileAttributes.Directory))
-                {
-                    pending.Push(entry);
-                }
-            }
-        }
-    }
-
-    private static bool IsSymlink(string path)
-    {
-        try
-        {
-            return File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
-        }
-        catch (IOException)
-        {
-            return true;
-        }
     }
 }
