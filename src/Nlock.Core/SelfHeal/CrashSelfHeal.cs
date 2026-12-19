@@ -77,7 +77,7 @@ public sealed class CrashSelfHeal
 
         if (snapshot.State == ItemState.FailedNeedsRepair)
         {
-            report.NeedsAttention.Add(snapshot.Path);
+            RepairFailedItem(snapshot, report);
             return;
         }
 
@@ -100,19 +100,7 @@ public sealed class CrashSelfHeal
         switch (snapshot.State)
         {
             case ItemState.LockIntent:
-                if (_platform.Access.LooksLocked(snapshot.Path)
-                    || snapshot.Action == QuickLockAction.Hide)
-                {
-                    if (snapshot.Action is QuickLockAction.Hide or QuickLockAction.HideAndLock)
-                    {
-                        _platform.Attributes.OrHideAndSystem(snapshot.Path);
-                    }
-                }
-                else
-                {
-                    _quickLock.Apply(snapshot);
-                }
-
+                FinishLockIntent(snapshot);
                 snapshot.State = ItemState.Locked;
                 Persist(snapshot);
                 report.Repaired.Add(snapshot.Path);
@@ -127,15 +115,87 @@ public sealed class CrashSelfHeal
 
             case ItemState.Locked:
                 var shouldLock = snapshot.Action is QuickLockAction.Lock or QuickLockAction.HideAndLock;
+                var needsHide = snapshot.Action is QuickLockAction.Hide or QuickLockAction.HideAndLock;
                 if (shouldLock && !_platform.Access.LooksLocked(snapshot.Path))
                 {
                     _quickLock.Apply(snapshot);
                     Persist(snapshot);
                     report.Repaired.Add(snapshot.Path);
                 }
+                else if (needsHide && !HasHideAndSystem(snapshot.Path))
+                {
+                    if (shouldLock && _platform.Access.LooksLocked(snapshot.Path))
+                    {
+                        _restore.RestoreSnapshot(snapshot);
+                    }
+
+                    _quickLock.Apply(snapshot);
+                    snapshot.State = ItemState.Locked;
+                    Persist(snapshot);
+                    report.Repaired.Add(snapshot.Path);
+                }
 
                 break;
         }
+    }
+
+    /// <summary>
+    /// Restores original access for a folder left in FailedNeedsRepair. If restore fails,
+    /// the item stays marked for the user.
+    /// </summary>
+    private void RepairFailedItem(RecoverySnapshot snapshot, SelfHealReport report)
+    {
+        if (!Directory.Exists(snapshot.Path) && !File.Exists(snapshot.Path))
+        {
+            snapshot.State = ItemState.Orphaned;
+            Persist(snapshot);
+            report.Orphaned.Add(snapshot.Path);
+            return;
+        }
+
+        try
+        {
+            _restore.RestoreSnapshot(snapshot);
+            snapshot.State = ItemState.Unlocked;
+            snapshot.LastError = null;
+            Persist(snapshot);
+            report.Repaired.Add(snapshot.Path);
+        }
+        catch (Exception ex)
+        {
+            snapshot.State = ItemState.FailedNeedsRepair;
+            snapshot.LastError = ex.Message;
+            TryPersist(snapshot);
+            report.NeedsAttention.Add(snapshot.Path);
+            report.Failed.Add(snapshot.Path);
+        }
+    }
+
+    private void FinishLockIntent(RecoverySnapshot snapshot)
+    {
+        var needsHide = snapshot.Action is QuickLockAction.Hide or QuickLockAction.HideAndLock;
+        var needsLock = snapshot.Action is QuickLockAction.Lock or QuickLockAction.HideAndLock;
+        var looksLocked = needsLock && _platform.Access.LooksLocked(snapshot.Path);
+
+        if (looksLocked)
+        {
+            if (needsHide && !HasHideAndSystem(snapshot.Path))
+            {
+                // The deny DACL blocks FILE_WRITE_ATTRIBUTES. Reopen, hide, then lock again.
+                _restore.RestoreSnapshot(snapshot);
+                _quickLock.Apply(snapshot);
+            }
+
+            return;
+        }
+
+        _quickLock.Apply(snapshot);
+    }
+
+    private bool HasHideAndSystem(string path)
+    {
+        var attributes = _platform.Attributes.Get(path);
+        return attributes.HasFlag(FileAttributes.Hidden) && attributes.HasFlag(FileAttributes.System);
     }
 
     private void Persist(RecoverySnapshot snapshot)

@@ -28,10 +28,14 @@
                 <TextBlock FontSize="20" FontWeight="SemiBold" Text="Recovery" Margin="0,0,0,8" />
                 <TextBlock Margin="0,0,0,6" Text="Recovery folder" />
                 <ui:TextBox Text="{Binding RecoveryFolder}" IsReadOnly="True" Margin="0,0,0,8" />
-                <TextBlock Margin="0,0,0,16"
+                <TextBlock Margin="0,0,0,8"
                            TextWrapping="Wrap"
                            Opacity="0.8"
                            Text="Quick Lock restore from this folder does not need the master password." />
+                <ui:Button Content="Restore all folders before uninstall"
+                           Command="{Binding RestoreAllForUninstallCommand}"
+                           HorizontalAlignment="Left"
+                           Margin="0,0,0,20" />
 
                 <TextBlock FontSize="16" FontWeight="SemiBold" Text="Reset master password" Margin="0,0,0,8" />
                 <TextBlock Margin="0,0,0,6" Text="Recovery code" />

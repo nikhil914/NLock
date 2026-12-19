@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Nlock.App.Services;
 using Nlock.Core;
+using Nlock.QuickLock.Restore;
 
 namespace Nlock.App.ViewModels;
 
@@ -93,6 +94,37 @@ public sealed partial class SettingsViewModel : ObservableObject
             NewPassword = string.Empty;
             ConfirmPassword = string.Empty;
             Status = "Master password updated.";
+        }
+        catch (Exception ex)
+        {
+            Error = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void RestoreAllForUninstall()
+    {
+        Error = string.Empty;
+        Status = string.Empty;
+        if (!_ui.Confirm(
+                "Restore every Quick Lock folder now? This does not need the master password. Do this before uninstalling Nlock.",
+                "Uninstall restore"))
+        {
+            return;
+        }
+
+        try
+        {
+            var report = _engine.RestoreAllForUninstall();
+            if (report.Failed.Count > 0)
+            {
+                Error = $"Restored {report.Restored.Count} folder(s). {report.Failed.Count} failed. Leave Nlock installed and use Nlock.Recovery.";
+                return;
+            }
+
+            Status = report.Restored.Count == 0
+                ? "No locked folders to restore."
+                : $"Restored {report.Restored.Count} folder(s). You can uninstall Nlock.";
         }
         catch (Exception ex)
         {

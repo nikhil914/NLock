@@ -40,6 +40,23 @@ public class QuickLockEngineTests
     }
 
     [Fact]
+    public void HideAndLock_SetsAttributesBeforeDenyDacl()
+    {
+        var order = new List<string>();
+        var defaults = PlatformServices.CreateDefault();
+        var platform = new PlatformServices(
+            new RecordingAccess(defaults.Access, order),
+            new RecordingAttributes(defaults.Attributes, order),
+            defaults.Volumes,
+            defaults.Identity,
+            defaults.Explorer);
+
+        using var fx = new Fixture(platform);
+        fx.Engine.Lock(fx.Folder, QuickLockAction.HideAndLock);
+        Assert.Equal(["hide", "lock"], order);
+    }
+
+    [Fact]
     public void HideOnly_SetsHiddenSystem_WithoutDeny()
     {
         using var fx = new Fixture();
@@ -68,6 +85,40 @@ public class QuickLockEngineTests
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static PlatformServices CreateWindowsPlatform() => PlatformServices.CreateWindows();
+
+    private sealed class RecordingAccess(Nlock.Platform.Access.IAccessControlStore inner, List<string> order)
+        : Nlock.Platform.Access.IAccessControlStore
+    {
+        public bool IsNativeWindowsAcl => inner.IsNativeWindowsAcl;
+        public Nlock.Platform.Access.AccessSnapshot Capture(string path) => inner.Capture(path);
+        public IReadOnlyList<Nlock.Platform.Access.AccessSnapshot> CaptureTree(string rootPath) => inner.CaptureTree(rootPath);
+        public void ApplyLockDacl(string path, bool isDirectory) => inner.ApplyLockDacl(path, isDirectory);
+
+        public void ApplyLockDaclTree(string rootPath)
+        {
+            order.Add("lock");
+            inner.ApplyLockDaclTree(rootPath);
+        }
+
+        public void Restore(Nlock.Platform.Access.AccessSnapshot snapshot) => inner.Restore(snapshot);
+        public void RestoreTree(IReadOnlyList<Nlock.Platform.Access.AccessSnapshot> snapshots) => inner.RestoreTree(snapshots);
+        public bool LooksLocked(string path) => inner.LooksLocked(path);
+    }
+
+    private sealed class RecordingAttributes(Nlock.Platform.Attributes.IAttributeStore inner, List<string> order)
+        : Nlock.Platform.Attributes.IAttributeStore
+    {
+        public FileAttributes Get(string path) => inner.Get(path);
+        public void Set(string path, FileAttributes attributes) => inner.Set(path, attributes);
+
+        public void OrHideAndSystem(string path)
+        {
+            order.Add("hide");
+            inner.OrHideAndSystem(path);
+        }
+
+        public void Restore(string path, FileAttributes original) => inner.Restore(path, original);
+    }
 
     private sealed class Fixture : IDisposable
     {

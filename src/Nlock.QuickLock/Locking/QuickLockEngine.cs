@@ -140,14 +140,16 @@ public sealed class QuickLockEngine
 
     public void Apply(RecoverySnapshot snapshot)
     {
-        if (snapshot.Action is QuickLockAction.Lock or QuickLockAction.HideAndLock)
-        {
-            _platform.Access.ApplyLockDaclTree(snapshot.Path);
-        }
-
+        // Hidden|System must be set before the deny DACL. The lock mask includes
+        // FILE_WRITE_ATTRIBUTES, so an unelevated owner cannot change attributes afterwards.
         if (snapshot.Action is QuickLockAction.Hide or QuickLockAction.HideAndLock)
         {
             _platform.Attributes.OrHideAndSystem(snapshot.Path);
+        }
+
+        if (snapshot.Action is QuickLockAction.Lock or QuickLockAction.HideAndLock)
+        {
+            _platform.Access.ApplyLockDaclTree(snapshot.Path);
         }
 
         _platform.Explorer.NotifyChanged(snapshot.Path);

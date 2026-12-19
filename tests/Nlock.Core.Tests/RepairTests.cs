@@ -29,10 +29,25 @@ public class RepairTests
         }
 
         using var fixedEngine = t.NewEngine();
-        fixedEngine.Repair(locked.ItemId);
+        var healed = fixedEngine.Start();
+        Assert.Contains(t.Folder, healed.Repaired);
         Assert.False(fixedEngine.Platform.Access.LooksLocked(t.Folder));
         Assert.Equal("x", File.ReadAllText(Path.Combine(t.Folder, "a.txt")));
         Assert.Equal(ItemState.Unlocked, fixedEngine.Snapshots.Read(locked.ItemId).State);
+    }
+
+    [Fact]
+    public void Repair_UnlocksFailedNeedsRepair()
+    {
+        using var t = new TestEngine();
+        File.WriteAllText(Path.Combine(t.Folder, "a.txt"), "x");
+        var locked = t.Engine.QuickLock(t.Folder, QuickLockAction.Lock);
+        locked.State = ItemState.FailedNeedsRepair;
+        t.Engine.Snapshots.Write(locked);
+
+        t.Engine.Repair(locked.ItemId);
+        Assert.False(t.Engine.Platform.Access.LooksLocked(t.Folder));
+        Assert.Equal(ItemState.Unlocked, t.Engine.Snapshots.Read(locked.ItemId).State);
     }
 
     [Fact]

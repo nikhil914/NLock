@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\Nlock.Crypto\Nlock.Crypto.csproj" />
     <ProjectReference Include="..\..\src\Nlock.Journal\Nlock.Journal.csproj" />
     <ProjectReference Include="..\..\src\Nlock.Platform\Nlock.Platform.csproj" />
+    <ProjectReference Include="..\..\src\Nlock.QuickLock\Nlock.QuickLock.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\..\src\Nlock.App\Services\IUserInteraction.cs" Link="App\IUserInteraction.cs" />

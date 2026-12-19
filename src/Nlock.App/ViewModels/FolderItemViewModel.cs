@@ -44,7 +44,16 @@ public sealed partial class FolderItemViewModel : ObservableObject
         _ => State.ToString()
     };
 
-    public bool CanToggle => State is ItemState.Locked or ItemState.Unlocked && !IsBusy;
+    public bool CanToggle => State is ItemState.Locked
+        or ItemState.Unlocked
+        or ItemState.FailedNeedsRepair
+        or ItemState.LockIntent
+        or ItemState.UnlockIntent
+        && !IsBusy;
+
+    public bool NeedsRepair => State is ItemState.FailedNeedsRepair
+        or ItemState.LockIntent
+        or ItemState.UnlockIntent;
 
     public void Apply(RecoverySnapshot snapshot)
     {
@@ -55,11 +64,15 @@ public sealed partial class FolderItemViewModel : ObservableObject
         Action = snapshot.Action;
         State = snapshot.State;
         UpdatedUtc = snapshot.UpdatedUtc == default ? snapshot.CreatedUtc : snapshot.UpdatedUtc;
-        IsLocked = snapshot.State == ItemState.Locked;
+        IsLocked = snapshot.State is ItemState.Locked
+            or ItemState.FailedNeedsRepair
+            or ItemState.LockIntent
+            or ItemState.UnlockIntent;
         OnPropertyChanged(nameof(ModeLabel));
         OnPropertyChanged(nameof(ActionLabel));
         OnPropertyChanged(nameof(StateLabel));
         OnPropertyChanged(nameof(CanToggle));
+        OnPropertyChanged(nameof(NeedsRepair));
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(Path));
     }
