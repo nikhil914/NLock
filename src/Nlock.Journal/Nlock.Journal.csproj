@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Nlock.Crypto\Nlock.Crypto.csproj" />
+    <ProjectReference Include="..\Nlock.Platform\Nlock.Platform.csproj" />
+  </ItemGroup>
+</Project>

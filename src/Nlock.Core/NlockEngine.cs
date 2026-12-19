@@ -1,0 +1,271 @@
+using System.Security.Cryptography;
+using Nlock.Core.Auth;
+using Nlock.Core.FirstRun;
+using Nlock.Core.Gate;
+using Nlock.Core.Policy;
+using Nlock.Core.SelfHeal;
+using Nlock.Crypto.Dpapi;
+using Nlock.Crypto.Memory;
+using Nlock.Crypto.Password;
+using Nlock.Crypto.RecoveryKey;
+using Nlock.Journal.Operational;
+using Nlock.Journal.Schema;
+using Nlock.Journal.Snapshots;
+using Nlock.Platform;
+using Nlock.Platform.Io;
+using Nlock.QuickLock.Locking;
+using Nlock.QuickLock.Restore;
+using Nlock.Vault;
+
+namespace Nlock.Core;
+
+public sealed class NlockEngine : IDisposable
+{
+    private readonly NlockPaths _paths;
+    private readonly PlatformServices _platform;
+    private readonly RecoveryGate _gate;
+    private readonly AuthService _auth;
+    private readonly PathPolicy _policy;
+    private readonly SnapshotStore _snapshots;
+    private readonly OperationalJournal _journal;
+    private readonly QuickLockEngine _quickLock;
+    private readonly CrashSelfHeal _selfHeal;
+    private readonly VaultEngine _vault;
+    private readonly KdfParameters _kdf;
+    private byte[]? _pendingRecoveryKey;
+
+    public NlockEngine(
+        NlockPaths paths,
+        PlatformServices? platform = null,
+        ISecretProtector? protector = null,
+        KdfParameters? kdf = null)
+    {
+        _paths = paths;
+        _platform = platform ?? PlatformServices.CreateDefault();
+        _kdf = kdf ?? KdfParameters.Production;
+        Directory.CreateDirectory(paths.DataDirectory);
+        Directory.CreateDirectory(paths.SettingsDirectory);
+        Directory.CreateDirectory(paths.RecoveryFolder);
+
+        var secretProtector = protector ?? PortableSecretProtector.CreateDefault(paths.DataDirectory);
+        _gate = new RecoveryGate(paths.ConfigPath);
+        _auth = new AuthService(_gate);
+        _policy = new PathPolicy(_platform, paths);
+        _snapshots = new SnapshotStore(paths.RecoveryFolder);
+        _journal = new OperationalJournal(paths.DataDirectory, secretProtector);
+        _quickLock = new QuickLockEngine(_platform, _snapshots, _journal);
+        _vault = new VaultEngine();
+        _selfHeal = new CrashSelfHeal(_platform, _journal, _snapshots, _quickLock, _vault, paths.DataDirectory);
+        _journal.GetOrCreateRestoreKey();
+    }
+
+    public bool GateOpen => _gate.Load().GateOpen;
+
+    public SnapshotStore Snapshots => _snapshots;
+
+    public PasswordFreeRestore PasswordFreeRestore => _quickLock.Restore;
+
+    public PlatformServices Platform => _platform;
+
+    public SelfHealReport Start() => _selfHeal.Run();
+
+    public FirstRunResult BeginFirstRun(string masterPassword, string recoveryKeyFilePath, string? recoveryFolder = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(masterPassword);
+        ArgumentException.ThrowIfNullOrWhiteSpace(recoveryKeyFilePath);
+
+        var folder = Path.GetFullPath(recoveryFolder ?? _paths.RecoveryFolder);
+        Directory.CreateDirectory(folder);
+
+        var recoveryKey = RecoveryKeyFile.Generate();
+        var appSecret = RandomNumberGenerator.GetBytes(32);
+        try
+        {
+            var config = new EngineConfig
+            {
+                RecoveryFolder = folder,
+                PasswordWrap = PasswordWrap.Wrap(masterPassword, appSecret, _kdf),
+                RecoveryKeyHashHex = Convert.ToHexString(RecoveryKeyFile.Hash(recoveryKey)),
+                PasswordResetWrapByRecovery = RecoveryWrap.Wrap(recoveryKey, appSecret),
+                RecoveryFileConfirmed = false,
+                RecoveryCodeConfirmed = false
+            };
+            _gate.Save(config);
+
+            var keyPath = Path.GetFullPath(recoveryKeyFilePath);
+            DurableFile.WriteAllText(keyPath, RecoveryKeyFile.WriteUnprotected(recoveryKey));
+            WriteRecoveryReadme(folder);
+
+            _pendingRecoveryKey = recoveryKey.ToArray();
+            return new FirstRunResult
+            {
+                RecoveryKey = recoveryKey.ToArray(),
+                RecoveryCode = RecoveryCode.Format(recoveryKey),
+                RecoveryKeyFilePath = keyPath,
+                RecoveryFolder = folder
+            };
+        }
+        finally
+        {
+            SecretBuffer.Zero(appSecret);
+        }
+    }
+
+    public void ConfirmRecoveryFile(string recoveryKeyFilePath, string? filePassword = null)
+    {
+        var config = _gate.Load();
+        var contents = DurableFile.ReadAllText(recoveryKeyFilePath);
+        var key = RecoveryKeyFile.Read(contents, filePassword);
+        try
+        {
+            if (!RecoveryGate.HashMatches(key, config.RecoveryKeyHashHex))
+            {
+                throw new InvalidOperationException("Saved recovery key file does not match the generated key.");
+            }
+
+            config.RecoveryFileConfirmed = true;
+            _gate.Save(config);
+        }
+        finally
+        {
+            SecretBuffer.Zero(key);
+        }
+    }
+
+    public void ConfirmRecoveryCode(string typedCode)
+    {
+        var config = _gate.Load();
+        var key = RecoveryCode.Parse(typedCode);
+        try
+        {
+            if (!RecoveryGate.HashMatches(key, config.RecoveryKeyHashHex))
+            {
+                throw new InvalidOperationException("Recovery code does not match the generated key.");
+            }
+
+            config.RecoveryCodeConfirmed = true;
+            _gate.Save(config);
+        }
+        finally
+        {
+            SecretBuffer.Zero(key);
+        }
+    }
+
+    public RecoverySnapshot QuickLock(string folderPath, QuickLockAction action = QuickLockAction.HideAndLock)
+    {
+        _gate.EnsureOpen();
+        _policy.EnsureCanQuickLock(folderPath);
+        return _quickLock.Lock(folderPath, action);
+    }
+
+    public void UnlockWithPassword(string folderPath, string password)
+    {
+        _auth.AuthenticatePassword(password);
+        UnlockCore(folderPath);
+    }
+
+    public void UnlockWithRecoveryCode(string folderPath, string recoveryCode)
+    {
+        var secret = _auth.AuthenticateRecoveryCode(recoveryCode);
+        SecretBuffer.Zero(secret);
+        UnlockCore(folderPath);
+    }
+
+    public void UnlockWithRecoveryKeyFile(string folderPath, string recoveryKeyFilePath, string? filePassword = null)
+    {
+        var key = RecoveryKeyFile.Read(DurableFile.ReadAllText(recoveryKeyFilePath), filePassword);
+        try
+        {
+            var secret = _auth.AuthenticateRecoveryKey(key);
+            SecretBuffer.Zero(secret);
+            UnlockCore(folderPath);
+        }
+        finally
+        {
+            SecretBuffer.Zero(key);
+        }
+    }
+
+    public void ResetPassword(string recoveryCode, string newPassword)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(newPassword);
+        var key = RecoveryCode.Parse(recoveryCode);
+        try
+        {
+            var appSecret = _auth.AuthenticateRecoveryKey(key);
+            try
+            {
+                var config = _gate.Load();
+                config.PasswordWrap = PasswordWrap.Wrap(newPassword, appSecret, _kdf);
+                _gate.Save(config);
+            }
+            finally
+            {
+                SecretBuffer.Zero(appSecret);
+            }
+        }
+        finally
+        {
+            SecretBuffer.Zero(key);
+        }
+    }
+
+    public void DeepLock(string folderPath)
+    {
+        _gate.EnsureOpen();
+        _vault.Refuse();
+    }
+
+    public IReadOnlyList<RecoverySnapshot> ListItems()
+    {
+        try
+        {
+            return _journal.Exists ? _journal.Load().Items : _snapshots.ReadAll();
+        }
+        catch (Exception)
+        {
+            return _snapshots.ReadAll();
+        }
+    }
+
+    public void Dispose()
+    {
+        SecretBuffer.Zero(_pendingRecoveryKey);
+        _pendingRecoveryKey = null;
+    }
+
+    private void UnlockCore(string folderPath)
+    {
+        var snapshot = FindSnapshot(folderPath)
+            ?? throw new InvalidOperationException("No lock snapshot for " + folderPath);
+        _quickLock.Unlock(snapshot);
+    }
+
+    private RecoverySnapshot? FindSnapshot(string folderPath)
+    {
+        var full = Path.GetFullPath(folderPath);
+        return ListItems().FirstOrDefault(s =>
+            string.Equals(Path.GetFullPath(s.Path), full, StringComparison.OrdinalIgnoreCase)
+            && s.State != ItemState.Unlocked);
+    }
+
+    private static void WriteRecoveryReadme(string folder)
+    {
+        var readme = Path.Combine(folder, "README-recovery.txt");
+        if (File.Exists(readme))
+        {
+            return;
+        }
+
+        DurableFile.WriteAllText(readme,
+            """
+            Nlock recovery
+            Quick Lock restore does not need the master password.
+            Use Nlock.Recovery.exe to restore from the snapshots folder.
+            If a snapshot is missing: restore the DACL first, then attrib -s -h.
+            Prefer icacls /restore from the icacls folder over icacls /reset.
+            Deep Lock needs the master password or the Master Recovery Key.
+            """);
+    }
+}

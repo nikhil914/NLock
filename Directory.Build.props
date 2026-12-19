@@ -1,0 +1,20 @@
+<Project>
+  <PropertyGroup>
+    <!--
+      Approved product TFM is net10.0-windows. Core libraries target net10.0 so the
+      engine and unit tests can compile and run on a Linux build agent. Windows-only
+      APIs (NTFS ACLs, DPAPI, Hidden|System, SHChangeNotify) are invoked behind
+      OperatingSystem.IsWindows() and skipped or substituted on other hosts.
+    -->
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningLevel>5</WarningLevel>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+    <NuGetAudit>true</NuGetAudit>
+  </PropertyGroup>
+</Project>
