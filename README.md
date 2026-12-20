@@ -25,6 +25,7 @@ Also good to know:
 - Deep Lock vault stub (refuses vaulting until Phase 3)
 - WPF dashboard: folder list, drag-and-drop, search, Lock All, Settings, dark/light theme
 - 3-step onboarding: master password, recovery key file and code, first folder lock
+- Per-user installer (`Nlock.Setup`) whose uninstall restores every locked folder with no password and aborts if restore fails
 
 ## Build and test
 
@@ -40,6 +41,8 @@ On Windows:
 dotnet run --project src/Nlock.App/Nlock.App.csproj
 ```
 
+Installer packaging is described in `installer/README.md`. MSI build needs Windows and WiX.
+
 Core libraries target `net10.0` so the engine can be tested on Linux. The shipping product remains a Windows 10/11 app. On Linux, tests use a portable host (Unix mode bits instead of NTFS DACLs, in-memory Hidden|System overlay, software wrap instead of DPAPI).
 
 ## Windows checks still required
@@ -51,6 +54,7 @@ A Linux run cannot sign off:
 - Explorer visibility / `SHChangeNotify`
 - DPAPI CurrentUser wraps
 - `icacls /save` backups
+- MSI/EXE uninstall on a real Windows install (restore, abort, Apps & Features)
 
 See `docs/developer/linux-verification.md`.
 

@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Per-user MSI for Nlock. Build on Windows with WiX after publishing to PublishDir:
+
+    dotnet publish src/Nlock.App/Nlock.App.csproj -c Release -o installer/publish
+    dotnet publish src/Nlock.Recovery/Nlock.Recovery.csproj -c Release -o installer/publish
+    dotnet publish src/Nlock.Setup/Nlock.Setup.csproj -c Release -o installer/publish
+    wix build installer/Nlock.wxs -d PublishDir=installer/publish -o installer/Nlock.msi
+
+  The uninstall custom action runs Nlock.Setup.exe uninstall-restore before files
+  are removed. Return="check" aborts uninstall when restore fails (non-zero exit).
+  Recovery snapshots and Nlock.Recovery stay on disk because they live outside INSTALLFOLDER.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Nlock"
+           Manufacturer="Nlock"
+           Version="0.1.0"
+           UpgradeCode="8F3C2A91-6B47-4D1E-9C50-2A7E4B18D6F0"
+           Scope="perUser"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Nlock is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Nlock" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PublishDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="B4E91C20-7A53-4F18-8D6B-1C9E0A47F2D5">
+      <Shortcut Id="NlockStartMenu"
+                Name="Nlock"
+                Target="[INSTALLFOLDER]Nlock.exe"
+                WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="RemoveProgramMenuFolder" Directory="ProgramMenuFolder" On="uninstall" />
+      <RegistryValue Root="HKCU"
+                     Key="Software\Nlock"
+                     Name="StartMenu"
+                     Type="integer"
+                     Value="1"
+                     KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Main" Title="Nlock" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+
+    <CustomAction Id="RestoreLockedFoldersOnUninstall"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="Nlock.Setup.exe uninstall-restore"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="check" />
+
+    <InstallExecuteSequence>
+      <Custom Action="RestoreLockedFoldersOnUninstall"
+              Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

@@ -12,6 +12,9 @@ artifacts/
 TestResults/
 *.nupkg
 *.snupkg
+installer/publish/
+installer/*.msi
+installer/*.wixpdb
 
 ## IDE
 .vs/
