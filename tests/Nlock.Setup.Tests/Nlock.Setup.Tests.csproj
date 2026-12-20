@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Nlock.Setup\Nlock.Setup.csproj" />
+    <ProjectReference Include="..\..\src\Nlock.Core\Nlock.Core.csproj" />
+    <ProjectReference Include="..\..\src\Nlock.QuickLock\Nlock.QuickLock.csproj" />
+    <ProjectReference Include="..\..\src\Nlock.Journal\Nlock.Journal.csproj" />
+    <ProjectReference Include="..\..\src\Nlock.Crypto\Nlock.Crypto.csproj" />
+    <ProjectReference Include="..\..\src\Nlock.Platform\Nlock.Platform.csproj" />
+    <ProjectReference Include="..\..\src\Nlock.Recovery\Nlock.Recovery.csproj" />
+  </ItemGroup>
+</Project>

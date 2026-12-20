@@ -13,6 +13,7 @@ This engine and WPF UI were implemented against the approved Windows design and 
 - Deep Lock stub refuses vaulting
 - WPF project compiles with `EnableWindowsTargeting`
 - ViewModel wiring tests: onboarding gate, drop-to-lock, search, unlock prompt, Lock All, password reset
+- Uninstall restore-and-abort decision: `Nlock.Setup uninstall-restore` restores locked folders with no password and returns abort when any restore fails; EXE uninstall leaves the install directory in that case
 
 ## Not verified here (needs Windows 10 22H2 and Windows 11)
 
@@ -25,6 +26,7 @@ This engine and WPF UI were implemented against the approved Windows design and 
 - DPAPI `ProtectedData` CurrentUser scope
 - `icacls /save` and `/restore`
 - Volume NTFS/ReFS detection, file ids, long-path `\\?\` I/O
+- MSI custom uninstall action, Apps & Features EXE uninstall, and real NTFS restore during uninstall
 
 ## Windows-only tests
 
